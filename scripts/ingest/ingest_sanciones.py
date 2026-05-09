@@ -1,70 +1,139 @@
 """
 Ingest de Sanções CMF Chile.
-Fonte: https://www.cmfchile.cl/institucional/sanciones/sanciones_mercados_entidad.php
 
-PENDENTE — PRE-FLIGHT: verificar se a tabela de sanções é HTML estático
-ou carregada via AJAX. Se HTML estático, httpx + BeautifulSoup4 funciona diretamente.
+Fonte: https://www.cmfchile.cl/institucional/sanciones/sanciones_mercados_entidad.php
+Tabela HTML estática: 1459 linhas, colunas Nº, FECHA, MATERIA, ARCHIVO.
+Não há RUT na tabela — match com watchlist é feito por nome.
 """
-import time
+import re
+import sys
+from datetime import datetime
+from pathlib import Path
+from typing import Dict, List, Optional
 
 import httpx
 from bs4 import BeautifulSoup
 
+sys.path.insert(0, str(Path(__file__).parent))
 from utils import get_db, load_watchlist, make_id, upsert
 
 SANCIONES_URL = (
     "https://www.cmfchile.cl/institucional/sanciones/sanciones_mercados_entidad.php"
 )
-REQUEST_DELAY_S = 1.5
+CMF_BASE = "https://www.cmfchile.cl"
+REQUEST_DELAY_S = 1.0
+
+HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/124.0.0.0 Safari/537.36"
+    ),
+    "Accept-Language": "es-CL,es;q=0.9",
+}
+
+# Termos de busca por empresa da watchlist (lowercase, keyed by RUT correto)
+WATCHLIST_TERMOS = {
+    "93.007.000-9": ["sociedad quimica", "sqm"],
+    "90.749.000-9": ["falabella"],
+    "90.690.000-9": ["empresas copec", "copec"],
+    "97.004.000-5": ["banco de chile"],
+    "90.222.000-3": ["empresas cmpc", "cmpc"],
+}
+
+
+def _match_watchlist(materia: str, watchlist_ruts: Dict) -> Optional[str]:
+    """Retorna RUT da watchlist se o texto da sanção mencionar a empresa."""
+    mat_lower = materia.lower()
+    for rut, termos in watchlist_ruts.items():
+        if any(t in mat_lower for t in termos):
+            return rut
+    return None
+
+
+def _parse_tipo(materia: str) -> str:
+    mat = materia.upper()
+    if "MULTA" in mat:
+        return "Multa"
+    if "AMONESTACIÓN" in mat or "AMONESTACION" in mat:
+        return "Amonestación"
+    if "CENSURA" in mat:
+        return "Censura"
+    if "REPOSICIÓN" in mat or "REPOSICION" in mat:
+        return "Resolución de Reposición"
+    if "SANCIÓN" in mat or "SANCION" in mat:
+        return "Sanción"
+    return "Otro"
 
 
 def download_sanciones() -> list[dict]:
-    """
-    Baixa a tabela pública de sanções CMF.
-    IMPLEMENTAR após verificar estrutura HTML no pre-flight.
+    r = httpx.get(SANCIONES_URL, headers=HEADERS, timeout=30, follow_redirects=True)
+    r.raise_for_status()
+    soup = BeautifulSoup(r.text, "html.parser")
+    table = soup.find("table")
+    if not table:
+        raise RuntimeError("Tabela de sanções não encontrada")
 
-    A tabela provavelmente tem colunas:
-        entidade_sancionada, rut_sancionado, fecha_sancion, tipo_sancion, monto, descripcion
-    """
-    # TODO: substituir por parsing real após inspecionar o HTML
-    raise NotImplementedError(
-        "Pre-flight necessário. "
-        "Abra https://www.cmfchile.cl/institucional/sanciones/sanciones_mercados_entidad.php "
-        "e verifique a estrutura da tabela HTML."
-    )
+    results = []
+    for row in table.find_all("tr")[1:]:  # pula cabeçalho
+        cells = row.find_all(["th", "td"])
+        if len(cells) < 4:
+            continue
+
+        fecha_str = cells[1].get_text(strip=True)  # "14.04.2026"
+        materia = cells[2].get_text(strip=True)
+
+        try:
+            fecha = datetime.strptime(fecha_str, "%d.%m.%Y").date()
+        except ValueError:
+            continue
+
+        link = row.find("a", href=True)
+        link_url = None
+        if link:
+            href = re.sub(r"&t=\d+", "", link["href"])
+            link_url = CMF_BASE + href if href.startswith("/") else href
+
+        results.append({
+            "fecha": fecha,
+            "materia": materia,
+            "link_url": link_url,
+        })
+
+    return results
 
 
-def process(raw: list[dict], watchlist_ruts: set[str]) -> list[dict]:
+def process(raw: list[dict]) -> list[dict]:
     rows = []
     for item in raw:
-        rut_san = item.get("rut_sancionado", "")
+        materia = item["materia"]
+        rut_wl = _match_watchlist(materia, WATCHLIST_TERMOS)
         rows.append({
-            "id":                   make_id(rut_san, item.get("fecha_sancion", ""), item.get("descripcion", "")[:100]),
-            "entidade_sancionada":  item.get("entidade_sancionada"),
-            "rut_sancionado":       rut_san or None,
-            "rut_empresa_watchlist": rut_san if rut_san in watchlist_ruts else None,
-            "es_watchlist":         rut_san in watchlist_ruts,
-            "fecha_sancion":        item.get("fecha_sancion") or None,
-            "tipo_sancion":         item.get("tipo_sancion") or None,
-            "monto_clp":            item.get("monto_clp") or None,
-            "descripcion":          item.get("descripcion") or None,
+            "id": make_id(str(item["fecha"]), materia[:200]),
+            "entidade_sancionada": materia,
+            "rut_sancionado": None,
+            "rut_empresa_watchlist": rut_wl,
+            "es_watchlist": rut_wl is not None,
+            "fecha_sancion": item["fecha"],
+            "tipo_sancion": _parse_tipo(materia),
+            "monto_clp": None,
+            "descripcion": materia,
+            "link_download": item["link_url"],
         })
     return rows
 
 
 def main():
     conn = get_db()
-    watchlist = load_watchlist()
-    watchlist_ruts = set(watchlist.keys())
 
     print("→ Baixando tabela de sanções CMF...")
-    try:
-        raw = download_sanciones()
-    except NotImplementedError as e:
-        print(f"  PENDENTE: {e}")
-        return
+    raw = download_sanciones()
+    print(f"  {len(raw)} sanções encontradas")
 
-    rows = process(raw, watchlist_ruts)
+    rows = process(raw)
+    wl_count = sum(1 for r in rows if r["es_watchlist"])
+    print(f"  {wl_count} sanções relacionadas à watchlist")
+
     n = upsert(conn, "cmf_sanciones", rows, conflict_col="id")
     print(f"  {n} sanções upserted")
 

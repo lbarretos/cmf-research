@@ -1,99 +1,200 @@
 """
 Ingest de Hechos Esenciales da CMF Chile.
 
-PENDENTE — PRE-FLIGHT OBRIGATÓRIO antes de implementar:
-  1. Abrir https://www.cmfchile.cl/portal/principal/613/w3-propertyname-815.html no Chrome
-  2. DevTools → Network tab → pesquisar por um RUT (ex: 93007000)
-  3. Identificar o endpoint XHR (JSON? HTML? Requer cookies?)
-  4. Decidir: httpx (endpoint REST) ou playwright (JS execution necessária)
-  5. Preencher download_hechos_por_rut() abaixo com a lógica real
-
-Rode primeiro: python scripts/preflight/check_cmf_portal.py
+Endpoint: POST entidad.php?..&pestania=25 com formulario=hechos_e
+A tabela de resultados tem colunas: Fecha-Hora, Número Documento, Entidad, Materia
+Os links de download apontam para /sitio/aplic/serdoc/ver_sgd.php?s567=... (PDF direto)
 """
+import re
+import sys
 import time
-from datetime import date, timedelta
+from datetime import date, datetime
+from pathlib import Path
+from typing import Dict, List, Optional
+from urllib.parse import parse_qs, urlencode, urlparse
 
 import httpx
+from bs4 import BeautifulSoup
 
-from utils import get_db, load_watchlist, make_id, upsert, MAX_PAGES
+sys.path.insert(0, str(Path(__file__).parent))
+from utils import get_db, load_watchlist, make_id, upsert
 
-# Ajustar após pre-flight
-CMF_BASE_URL = "https://www.cmfchile.cl"
-REQUEST_DELAY_S = 1.5  # delay entre requests para não triggar rate limiting
+CMF_BASE = "https://www.cmfchile.cl"
+SEARCH_URL = CMF_BASE + "/institucional/mercados/consulta_busqueda.php"
+ENTITY_URL = CMF_BASE + "/institucional/mercados/entidad.php"
+REQUEST_DELAY_S = 1.5
+DIAS_PRIMEIRA_EXECUCAO = 3650  # 10 anos
+
+HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/124.0.0.0 Safari/537.36"
+    ),
+    "Accept-Language": "es-CL,es;q=0.9",
+}
 
 
-def download_hechos_por_rut(rut: str, desde: date | None = None) -> list[dict]:
+def _rut_sin_dv(rut: str) -> str:
+    """'93.007.000-9' → '93007000'"""
+    return rut.replace(".", "").replace("-", "")[:-1]
+
+
+def _rut_con_dv(rut: str) -> str:
+    """'93.007.000-9' → '93007000-9'"""
+    limpio = rut.replace(".", "")
+    partes = limpio.split("-")
+    return f"{partes[0]}-{partes[1]}"
+
+
+def get_entity_params(rut: str) -> Optional[Dict]:
     """
-    Baixa Hechos Esenciales de uma empresa pelo RUT.
-    IMPLEMENTAR após pre-flight identificar o endpoint correto.
-
-    Returns lista de dicts com campos:
-        rut_empresa, fecha, tipo, descripcion, link_download
+    Busca os parâmetros da URL da entidade no CMF via search endpoint.
+    Retorna dict com mercado, rut, tipoentidad, vig, row, control etc.
     """
-    # TODO: substituir por chamada real ao endpoint identificado no pre-flight
-    raise NotImplementedError(
-        "Pre-flight necessário. "
-        "Rode: python scripts/preflight/check_cmf_portal.py\n"
-        "Depois preencha esta função com o endpoint correto."
+    r = httpx.get(
+        SEARCH_URL,
+        params={"entidad_web": "G", "valor": _rut_sin_dv(rut)},
+        headers=HEADERS,
+        timeout=20,
+        follow_redirects=True,
     )
+    soup = BeautifulSoup(r.text, "html.parser")
+    link = soup.find("a", href=lambda h: h and "entidad.php" in h)
+    if not link:
+        return None
+    href = link["href"]
+    qs = parse_qs(urlparse(href).query)
+    return {k: v[0] for k, v in qs.items()}
 
 
-def process(raw: list[dict], rut: str, ticker: str) -> list[dict]:
-    rows = []
-    for item in raw:
-        fecha_str = item.get("fecha") or item.get("date") or ""
-        tipo = item.get("tipo") or item.get("type") or ""
-        desc = item.get("descripcion") or item.get("description") or ""
-        link = item.get("link_download") or item.get("url") or ""
-        rows.append({
-            "id":           make_id(rut, fecha_str, tipo, desc[:200]),
-            "rut_empresa":  rut,
-            "ticker":       ticker,
-            "fecha":        fecha_str or None,
-            "tipo":         tipo or None,
-            "descripcion":  desc or None,
-            "link_download": link or None,
+def download_hechos_por_rut(rut: str, dias: int) -> List[Dict]:
+    """
+    Baixa Hechos Esenciales via POST para entidad.php?pestania=25.
+    Retorna lista de dicts: fecha, tipo, descripcion, link_download.
+    """
+    params = get_entity_params(rut)
+    if not params:
+        print(f"  Entidade não encontrada para {rut}", file=sys.stderr)
+        return []
+
+    url = ENTITY_URL + "?" + urlencode(params) + "&pestania=25"
+
+    post_data = {
+        "dd": "###", "mm": "###", "aa": "###",
+        "dd2": "###", "mm2": "###", "aa2": "###",
+        "dias": str(dias),
+        "rut": _rut_con_dv(rut),
+        "formulario": "hechos_e",
+        "entidad": "",
+    }
+
+    r = httpx.post(url, data=post_data, headers=HEADERS, timeout=30, follow_redirects=True)
+    soup = BeautifulSoup(r.text, "html.parser")
+    table = soup.find("table")
+    if not table:
+        return []
+
+    results = []
+    for row in table.find_all("tr")[1:]:
+        cells = row.find_all(["th", "td"])
+        if len(cells) < 4:
+            continue
+
+        fecha_str = cells[0].get_text(strip=True)   # "17/03/2026 19:06:18"
+        materia = cells[3].get_text(strip=True)
+
+        try:
+            fecha = datetime.strptime(fecha_str.split()[0], "%d/%m/%Y").date()
+        except ValueError:
+            continue
+
+        link = row.find("a", href=True)
+        link_url = None
+        if link:
+            href = re.sub(r"&t=\d+", "", link["href"])
+            link_url = CMF_BASE + href if href.startswith("/") else href
+
+        results.append({
+            "fecha": fecha,
+            "tipo": "Hecho Esencial",
+            "descripcion": materia,
+            "link_download": link_url,
         })
-    return rows
 
-
-def update_ingest_state(conn, rut: str, ultima_fecha: str | None):
-    upsert(
-        conn,
-        "cmf_ingest_state",
-        [{"rut_empresa": rut, "ultima_data": ultima_fecha}],
-        conflict_col="rut_empresa",
-    )
+    return results
 
 
 def main():
     conn = get_db()
     watchlist = load_watchlist()
+    errors = 0
 
     for rut, info in watchlist.items():
         ticker = info["ticker"]
         print(f"\n→ {ticker} ({rut})")
+
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT ultima_data FROM cmf_ingest_state WHERE rut_empresa = %s",
+                (rut,),
+            )
+            row = cur.fetchone()
+
+        if row and row[0]:
+            dias = (date.today() - row[0]).days + 5
+        else:
+            dias = DIAS_PRIMEIRA_EXECUCAO
+
+        print(f"  Baixando últimos {dias} dias...")
         try:
-            raw = download_hechos_por_rut(rut)
-        except NotImplementedError as e:
-            print(f"  PENDENTE: {e}")
-            break
+            docs = download_hechos_por_rut(rut, dias=dias)
         except Exception as e:
-            print(f"  ERRO ao baixar {rut}: {e}")
+            print(f"  ERRO: {e}", file=sys.stderr)
+            errors += 1
             continue
 
-        if not raw:
-            print(f"  AVISO: 0 Hechos Esenciales para {rut} — verificar scraper")
-            raise SystemExit(1)  # smoke test: falha se 0 docs
+        print(f"  {len(docs)} documentos encontrados")
 
-        rows = process(raw, rut, ticker)
-        n = upsert(conn, "cmf_docs", rows, conflict_col="id")
-        print(f"  {n} docs upserted")
+        if len(docs) == 0 and dias > 30:
+            print(f"  SMOKE TEST FALHOU: 0 docs para {rut}", file=sys.stderr)
+            errors += 1
+            time.sleep(REQUEST_DELAY_S)
+            continue
 
-        update_ingest_state(conn, rut, rows[-1]["fecha"] if rows else None)
+        rows = [
+            {
+                "id": make_id(rut, str(doc["fecha"]), doc["tipo"], doc["descripcion"][:200]),
+                "rut_empresa": rut,
+                "ticker": ticker,
+                "fecha": doc["fecha"],
+                "tipo": doc["tipo"],
+                "descripcion": doc["descripcion"],
+                "link_download": doc["link_download"],
+            }
+            for doc in docs
+        ]
+
+        if rows:
+            upsert(conn, "cmf_docs", rows, conflict_col="id")
+
+        with conn.cursor() as cur:
+            cur.execute(
+                """INSERT INTO cmf_ingest_state (rut_empresa, ultima_data)
+                   VALUES (%s, %s)
+                   ON CONFLICT (rut_empresa) DO UPDATE SET ultima_data = EXCLUDED.ultima_data""",
+                (rut, date.today()),
+            )
+        conn.commit()
+
         time.sleep(REQUEST_DELAY_S)
 
     conn.close()
+
+    if errors:
+        print(f"\n{errors} empresa(s) falharam no smoke test", file=sys.stderr)
+        sys.exit(1)
+
     print("\nIngest concluído.")
 
 

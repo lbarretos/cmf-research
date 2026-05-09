@@ -5,8 +5,8 @@ import csv
 import hashlib
 import os
 import sys
-from contextlib import contextmanager
 from pathlib import Path
+from typing import Dict, List
 
 import psycopg2
 import psycopg2.extras
@@ -19,20 +19,27 @@ WATCHLIST_PATH = Path(__file__).parents[2] / "watchlist_cl.csv"
 MAX_PAGES = 50  # guarda contra loop infinito no scraper
 
 
-def load_watchlist() -> dict[str, dict]:
-    """Retorna dict rut -> {ticker, nome_cmf, setor}."""
+def load_watchlist(skip_pending: bool = True) -> Dict:
+    """
+    Retorna dict rut -> {ticker, nome_cmf, setor, status_cmf}.
+    Por padrão ignora empresas com status_cmf=PENDENTE.
+    """
     watchlist = {}
     with open(WATCHLIST_PATH, encoding="utf-8") as f:
         for row in csv.DictReader(f):
+            status = row.get("status_cmf", "ATIVO").strip().upper()
+            if skip_pending and status == "PENDENTE":
+                continue
             watchlist[row["rut"]] = {
-                "ticker":   row["ticker"],
-                "nome_cmf": row["nome_cmf"],
-                "setor":    row["setor"],
+                "ticker":     row["ticker"],
+                "nome_cmf":   row["nome_cmf"],
+                "setor":      row["setor"],
+                "status_cmf": status,
             }
     return watchlist
 
 
-def watchlist_ruts() -> list[str]:
+def watchlist_ruts() -> List:
     return list(load_watchlist().keys())
 
 
@@ -50,7 +57,7 @@ def get_db():
         sys.exit(1)
 
 
-def upsert(conn, table: str, rows: list[dict], conflict_col: str, batch: int = 500):
+def upsert(conn, table: str, rows: List, conflict_col: str, batch: int = 500):
     """
     Faz INSERT ... ON CONFLICT DO UPDATE para uma lista de dicts.
     Equivalente ao .upsert() do supabase-py.
@@ -79,7 +86,7 @@ def upsert(conn, table: str, rows: list[dict], conflict_col: str, batch: int = 5
     return total
 
 
-def make_id(*parts: str) -> str:
+def make_id(*parts) -> str:
     """Gera ID determinístico (MD5[:16]) a partir de campos do registro."""
     raw = "||".join(str(p) for p in parts)
     return hashlib.md5(raw.encode()).hexdigest()[:16]

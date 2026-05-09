@@ -78,16 +78,43 @@ LIMIT 50;
 
 ---
 
-## Status do pre-flight
+## Endpoints confirmados
 
-- [ ] Verificar ToS da CMF Chile
-- [ ] Verificar datos.cmfchile.cl (bulk download disponível?)
-- [ ] Identificar endpoint AJAX de Hechos Esenciales
-- [ ] Decidir: httpx ou playwright
-- [ ] Implementar download_hechos_por_rut() em ingest_hechos.py
-- [ ] Verificar estrutura HTML da tabela de sanções
+### Hechos Esenciales (pestania=25)
 
-Rode primeiro: `python scripts/preflight/check_cmf_portal.py`
+**Step 1 — Lookup da entidade:**
+```
+GET https://www.cmfchile.cl/institucional/mercados/consulta_busqueda.php
+    ?entidad_web=G&valor=<RUT_sem_DV_e_sem_pontos>
+```
+Retorna link com params: `mercado`, `rut`, `tipoentidad=RVEMI`, `vig=VI`, `row=<ID>`, `control=svs`
+
+**Step 2 — POST para buscar documentos:**
+```
+POST https://www.cmfchile.cl/institucional/mercados/entidad.php
+     ?<params_do_step1>&pestania=25
+Body: formulario=hechos_e&dias=365&rut=<RUT-DV>&dd=###&mm=###&aa=###&dd2=###&mm2=###&aa2=###
+```
+Retorna tabela HTML: `Fecha-Hora | Número Documento | Entidad | Materia`
+Cada linha tem link: `/sitio/aplic/serdoc/ver_sgd.php?s567=...&secuencia=-1` → PDF direto
+
+### Transacciones Art.20 — insider trading (pestania=50) — SEGUNDO SPRINT
+
+```
+GET https://www.cmfchile.cl/institucional/inc/tra/art_20.php
+    ?soc=<RUT_sem_DV>&desde=&hasta=&dias=365
+```
+Retorna tabela com: Tipo Pessoa, RUT Sujeto, Nome/Razão Social, Relacion, Fecha Transação,
+Tipo Transação (E=Enajenación/venda, A=Adquisición/compra), Tipo Valor, Nemotécnico (ticker),
+N° Ações, Preço, Monto.
+
+### Sanções (HTML estático)
+
+```
+GET https://www.cmfchile.cl/institucional/sanciones/sanciones_mercados_entidad.php
+```
+1459 linhas, colunas: `Nº | FECHA | MATERIA | ARCHIVO`. Sem RUT na tabela.
+Match com watchlist via busca de nome no campo MATERIA.
 
 ## Conexão Neon
 
