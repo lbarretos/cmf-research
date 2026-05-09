@@ -1,0 +1,29 @@
+name: Ingest Diário (Hechos Esenciales)
+
+on:
+  schedule:
+    - cron: '30 11 * * 1-5'  # dias úteis 11:30 UTC (08:30 CLT)
+  workflow_dispatch:
+
+jobs:
+  ingest-hechos:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: scripts/ingest
+
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b  # v5.3.0
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r ../../requirements.txt
+
+      - name: Ingest Hechos Esenciales
+        run: python ingest_hechos.py
+        env:
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
