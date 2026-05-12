@@ -44,14 +44,14 @@ def load_watchlist(skip_pending: bool = True) -> Dict:
             if not _RUT_PATTERN.match(rut):
                 print(f"AVISO: RUT com formato inválido ignorado: {rut!r}", file=sys.stderr)
                 continue
-            status = row.get("status_cmf", "ATIVO").strip().upper()
+            status = (row.get("status") or row.get("status_cmf") or "ATIVO").strip().upper()
             if skip_pending and status == "PENDENTE":
                 continue
             watchlist[rut] = {
-                "ticker":     row["ticker"],
-                "nome_cmf":   row["nome_cmf"],
-                "setor":      row["setor"],
-                "status_cmf": status,
+                "ticker":   row["ticker"],
+                "nome_cmf": row["nome_cmf"],
+                "setor":    row["setor"],
+                "status":   status,
             }
     return watchlist
 

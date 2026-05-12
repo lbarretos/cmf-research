@@ -20,7 +20,7 @@ def main():
             info["ticker"],
             info["nome_cmf"],
             info["setor"],
-            info.get("status_cmf", "ATIVO"),
+            info.get("status", "ATIVO"),
         ))
 
     with conn.cursor() as cur:
