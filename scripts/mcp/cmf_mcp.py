@@ -57,11 +57,11 @@ def _sql(query: str, params: list = None) -> list[dict]:
 def listar_empresas() -> str:
     """Lista todas as empresas na watchlist CMF com ticker, RUT e setor."""
     rows = _sql(
-        "SELECT ticker, rut, nome_cmf, setor, status_cmf FROM companies_cl ORDER BY ticker"
+        "SELECT ticker, rut, nome_cmf, setor, status FROM companies_cl ORDER BY ticker"
     )
     if not rows:
         return "Nenhuma empresa encontrada."
-    lines = [f"{r['ticker']:12} {r['rut']:15} {r['setor']:25} {r['status_cmf']}" for r in rows]
+    lines = [f"{r['ticker']:12} {r['rut']:15} {r['setor']:25} {r['status']}" for r in rows]
     header = f"{'TICKER':12} {'RUT':15} {'SETOR':25} STATUS"
     return header + "\n" + "-" * 70 + "\n" + "\n".join(lines)
 
