@@ -137,8 +137,11 @@ GET https://www.cmfchile.cl/institucional/mercados/entidad.php
 - `pestania=79 + tipo_junta=E` → Acta Junta Extraordinaria
 
 Retorna link com texto "Acta Junta Ordinaria DD/MM/YYYY (la última celebrada)".
-**Nota:** algumas empresas (ex: LATAM) não arquivam via este canal — suas atas
-são inseridas manualmente com o link direto da CMF.
+**Cobertura verificada (mai/2026):** todas as 88 empresas da watchlist têm Acta Junta
+Ordinaria via pestania=78. Nenhuma inserção manual necessária.
+78/88 têm Acta Extraordinaria via pestania=79; as 10 restantes nunca realizaram
+junta extraordinária ou usam canal diferente:
+ANDINA, ENAEX, CAP, FORUS, BESALCO, SONDA, ELECMETAL, INVERCAP, SOCOVESA, FEPASA.
 
 Script: `scripts/ingest/ingest_actas.py` | Workflow: `ingest-actas.yml` (mensal, dia 1)
 

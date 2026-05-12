@@ -7,7 +7,9 @@ Retorna 1 link por empresa: a ata mais recente celebrada.
 - pestania=78 + tipo_junta=O → Acta Junta Ordinaria
 - pestania=79 + tipo_junta=E → Acta Junta Extraordinaria
 
-Nota: algumas empresas (ex: LATAM) não arquivam via este canal.
+Cobertura (verificada mai/2026): todas as 88 empresas da watchlist têm Acta Ordinaria
+via pestania=78. 10 empresas não têm Acta Extraordinaria arquivada via pestania=79
+(ANDINA, ENAEX, CAP, FORUS, BESALCO, SONDA, ELECMETAL, INVERCAP, SOCOVESA, FEPASA).
 Para elas, o script loga um aviso mas continua sem erro.
 """
 import re
