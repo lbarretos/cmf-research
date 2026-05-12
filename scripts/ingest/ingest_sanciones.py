@@ -32,21 +32,26 @@ HEADERS = {
     "Accept-Language": "es-CL,es;q=0.9",
 }
 
-# Termos de busca por empresa da watchlist (lowercase, keyed by RUT correto)
-WATCHLIST_TERMOS = {
-    "93.007.000-9": ["sociedad quimica", "sqm"],
-    "90.749.000-9": ["falabella"],
-    "90.690.000-9": ["empresas copec", "copec"],
-    "97.004.000-5": ["banco de chile"],
-    "90.222.000-3": ["empresas cmpc", "cmpc"],
-}
+_CORPORATE_SUFFIXES = (" sa", " s.a.", " s. a.", " spa", " s.p.a.", " ltda", " s.a.p.", " ag")
 
 
-def _match_watchlist(materia: str, watchlist_ruts: Dict) -> Optional[str]:
+def _build_termos(watchlist: Dict) -> Dict:
+    """Deriva termos de busca do nome_cmf de cada empresa da watchlist."""
+    termos = {}
+    for rut, info in watchlist.items():
+        nombre = info["nome_cmf"].lower()
+        for suffix in _CORPORATE_SUFFIXES:
+            if nombre.endswith(suffix):
+                nombre = nombre[: -len(suffix)].strip()
+        termos[rut] = [nombre]
+    return termos
+
+
+def _match_watchlist(materia: str, termos: Dict) -> Optional[str]:
     """Retorna RUT da watchlist se o texto da sanção mencionar a empresa."""
     mat_lower = materia.lower()
-    for rut, termos in watchlist_ruts.items():
-        if any(t in mat_lower for t in termos):
+    for rut, busca in termos.items():
+        if any(t in mat_lower for t in busca):
             return rut
     return None
 
@@ -103,11 +108,11 @@ def download_sanciones() -> list[dict]:
     return results
 
 
-def process(raw: list[dict]) -> list[dict]:
+def process(raw: list[dict], termos: Dict) -> list[dict]:
     rows = []
     for item in raw:
         materia = item["materia"]
-        rut_wl = _match_watchlist(materia, WATCHLIST_TERMOS)
+        rut_wl = _match_watchlist(materia, termos)
         rows.append({
             "id": make_id(str(item["fecha"]), materia[:200]),
             "entidade_sancionada": materia,
@@ -125,16 +130,18 @@ def process(raw: list[dict]) -> list[dict]:
 
 def main():
     conn = get_db()
+    termos = _build_termos(load_watchlist(skip_pending=False))
 
     print("→ Baixando tabela de sanções CMF...")
     raw = download_sanciones()
     print(f"  {len(raw)} sanções encontradas")
 
-    rows = process(raw)
+    rows = process(raw, termos)
     wl_count = sum(1 for r in rows if r["es_watchlist"])
     print(f"  {wl_count} sanções relacionadas à watchlist")
 
     n = upsert(conn, "cmf_sanciones", rows, conflict_col="id")
+    conn.commit()
     print(f"  {n} sanções upserted")
 
     conn.close()

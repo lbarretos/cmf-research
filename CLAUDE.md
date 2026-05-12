@@ -3,6 +3,33 @@
 Base de dados de documentos e eventos de empresas abertas chilenas (CMF/Bolsa de Santiago).
 Projeto irmão do cvm-research (Brasil). Backend: Neon PostgreSQL (10 GB free).
 
+## Quickstart (setup em máquina nova)
+
+```bash
+# 1. Configurar credenciais
+cp .env.example .env
+# Edite .env e preencha NEON_DATABASE_URL com a URL do banco Neon
+
+# 2. Instalar dependências
+pip install -r requirements.txt
+
+# 3. Criar tabelas no banco
+python scripts/run_migrations.py
+
+# 4. Popular watchlist no banco
+python scripts/seed_companies.py
+
+# 5. Ingest inicial de Hechos Esenciales (~10 anos por empresa)
+python scripts/ingest/ingest_hechos.py
+
+# 6. Ingest de Sanções
+python scripts/ingest/ingest_sanciones.py
+```
+
+Após o setup, os scripts rodam automaticamente via GitHub Actions
+(diário para hechos, semanal para sanciones). Configure o Secret
+`NEON_DATABASE_URL` em Settings → Secrets no repositório GitHub.
+
 ## Como identificar uma empresa
 
 Sempre use RUT como chave. Formato: `93.007.000-9` (com pontos e dígito verificador).

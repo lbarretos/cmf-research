@@ -1,19 +1,15 @@
 """
-Pre-flight: testa o acesso ao portal CMF Chile e tenta identificar o endpoint de Hechos Esenciales.
+Pre-flight: testa o acesso ao portal CMF Chile.
 
 Uso:
     python scripts/preflight/check_cmf_portal.py
 
 O que este script faz:
-    1. Testa se o portal CMF está acessível via httpx (sem browser)
-    2. Testa se a página de Hechos Esenciales retorna HTML utilizável
-    3. Tenta uma busca por RUT via httpx e reporta o resultado
+    1. Testa se o portal CMF está acessível via httpx
+    2. Testa se a tabela de sanções retorna HTML utilizável
 
-Se o portal exigir JavaScript para carregar os dados:
-    - Instale playwright: pip install playwright && playwright install chromium
-    - Edite este script para usar playwright e reexecute
-
-Após identificar o endpoint, preencha download_hechos_por_rut() em ingest_hechos.py.
+Os endpoints de Hechos Esenciales estão implementados em ingest_hechos.py.
+Este script serve apenas para verificar conectividade básica ao portal.
 """
 import sys
 import httpx
@@ -82,38 +78,20 @@ def test_sanciones_access():
         return False
 
 
-def instructions():
-    print("\n" + "=" * 60)
-    print("PRÓXIMOS PASSOS (pre-flight manual):")
-    print("=" * 60)
-    print()
-    print("A) Se o portal principal carrega via AJAX:")
-    print("   1. Abra no Chrome: " + CMF_PORTAL_URL)
-    print("   2. DevTools → Network tab (F12 → Network)")
-    print("   3. No campo de busca do portal, pesquise: " + TEST_RUT)
-    print("   4. Observe as chamadas XHR/Fetch no Network tab")
-    print("   5. Copie o endpoint (URL + headers + payload)")
-    print("   6. Cole no ingest_hechos.py → download_hechos_por_rut()")
-    print()
-    print("B) Se precisar de playwright (JS obrigatório):")
-    print("   pip install playwright && playwright install chromium")
-    print()
-    print("C) Verificar datos.cmfchile.cl (pode ter bulk download):")
-    print("   Abra: https://datos.cmfchile.cl")
-    print("   Procure datasets de 'Hechos Esenciales' ou 'emisores'")
-    print()
-
-
 if __name__ == "__main__":
     print("=" * 60)
     print("CMF Chile — Pre-flight Check")
     print("=" * 60)
     portal_ok = test_portal_access()
     sanciones_ok = test_sanciones_access()
-    instructions()
 
+    print()
     if sanciones_ok:
-        print("✓ Sanções: acessíveis. Implemente ingest_sanciones.py.")
-    if not portal_ok:
-        print("✗ Portal principal: inacessível via httpx. Necessário playwright ou manual.")
+        print("✓ Sanções: acessíveis.")
+    if portal_ok:
+        print("✓ Portal CMF: acessível.")
+    else:
+        print("✗ Portal principal: inacessível via httpx.")
+    print()
+    print("Se tudo OK, rode: python scripts/ingest/ingest_hechos.py")
     print()

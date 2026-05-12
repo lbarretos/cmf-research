@@ -1,0 +1,48 @@
+name: Setup (Migrations + Seed)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b  # v5.3.0
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run migrations
+        run: python scripts/run_migrations.py
+        env:
+          NEON_DATABASE_URL: ${{ secrets.database_URL }}
+
+      - name: Seed companies
+        run: python scripts/seed_companies.py
+        env:
+          NEON_DATABASE_URL: ${{ secrets.database_URL }}
+
+      - name: Validate
+        run: |
+          python -c "
+          import psycopg2, os
+          conn = psycopg2.connect(os.environ['NEON_DATABASE_URL'])
+          cur = conn.cursor()
+          cur.execute('SELECT COUNT(*) FROM companies_cl')
+          n = cur.fetchone()[0]
+          print(f'companies_cl: {n} empresas')
+          assert n > 0, 'Seed falhou — 0 empresas'
+          cur.execute(\"SELECT rut, ticker FROM companies_cl ORDER BY ticker\")
+          for row in cur.fetchall():
+              print(f'  {row[1]:12} {row[0]}')
+          conn.close()
+          print('Setup OK.')
+          "
+        env:
+          NEON_DATABASE_URL: ${{ secrets.database_URL }}

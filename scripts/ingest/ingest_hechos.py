@@ -156,7 +156,9 @@ def main():
 
         print(f"  {len(docs)} documentos encontrados")
 
-        if len(docs) == 0 and dias > 30:
+        # Smoke test só na primeira execução (10 anos de histórico): empresa ativa
+        # nunca deve ter zero hechos nos últimos 10 anos.
+        if len(docs) == 0 and dias == DIAS_PRIMEIRA_EXECUCAO:
             print(f"  SMOKE TEST FALHOU: 0 docs para {rut}", file=sys.stderr)
             errors += 1
             time.sleep(REQUEST_DELAY_S)
@@ -177,15 +179,25 @@ def main():
 
         if rows:
             upsert(conn, "cmf_docs", rows, conflict_col="id")
-
-        with conn.cursor() as cur:
-            cur.execute(
-                """INSERT INTO cmf_ingest_state (rut_empresa, ultima_data)
-                   VALUES (%s, %s)
-                   ON CONFLICT (rut_empresa) DO UPDATE SET ultima_data = EXCLUDED.ultima_data""",
-                (rut, date.today()),
-            )
-        conn.commit()
+            with conn.cursor() as cur:
+                cur.execute(
+                    """INSERT INTO cmf_ingest_state (rut_empresa, ultima_data)
+                       VALUES (%s, %s)
+                       ON CONFLICT (rut_empresa) DO UPDATE SET ultima_data = EXCLUDED.ultima_data""",
+                    (rut, date.today()),
+                )
+            conn.commit()
+        elif row:
+            # Execução incremental sem novos docs: atualizar data para evitar
+            # re-consultar o mesmo janela na próxima execução.
+            with conn.cursor() as cur:
+                cur.execute(
+                    """INSERT INTO cmf_ingest_state (rut_empresa, ultima_data)
+                       VALUES (%s, %s)
+                       ON CONFLICT (rut_empresa) DO UPDATE SET ultima_data = EXCLUDED.ultima_data""",
+                    (rut, date.today()),
+                )
+            conn.commit()
 
         time.sleep(REQUEST_DELAY_S)
 
