@@ -130,7 +130,7 @@ def process(raw: list[dict], termos: Dict) -> list[dict]:
 
 def main():
     conn = get_db()
-    termos = _build_termos(load_watchlist(skip_pending=False))
+    termos = _build_termos(load_watchlist(skip_pending=True))
 
     print("→ Baixando tabela de sanções CMF...")
     raw = download_sanciones()
