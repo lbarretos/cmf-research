@@ -125,6 +125,23 @@ Body: formulario=hechos_e&dias=365&rut=<RUT-DV>&dd=###&mm=###&aa=###&dd2=###&mm2
 Retorna tabela HTML: `Fecha-Hora | Número Documento | Entidad | Materia`
 Cada linha tem link: `/sitio/aplic/serdoc/ver_sgd.php?s567=...&secuencia=-1` → PDF direto
 
+### Actas de Juntas (pestania=78/79)
+
+**Retorna 1 link por empresa: a ata mais recente celebrada.**
+
+```
+GET https://www.cmfchile.cl/institucional/mercados/entidad.php
+    ?<params_do_step1>&pestania=78&tipo_junta=O&tipo_documento=A
+```
+- `pestania=78 + tipo_junta=O` → Acta Junta Ordinaria
+- `pestania=79 + tipo_junta=E` → Acta Junta Extraordinaria
+
+Retorna link com texto "Acta Junta Ordinaria DD/MM/YYYY (la última celebrada)".
+**Nota:** algumas empresas (ex: LATAM) não arquivam via este canal — suas atas
+são inseridas manualmente com o link direto da CMF.
+
+Script: `scripts/ingest/ingest_actas.py` | Workflow: `ingest-actas.yml` (mensal, dia 1)
+
 ### Transacciones Art.20 — insider trading (pestania=50) — SEGUNDO SPRINT
 
 ```

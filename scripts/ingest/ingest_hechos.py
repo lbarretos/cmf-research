@@ -142,7 +142,7 @@ def main():
             row = cur.fetchone()
 
         if row and row[0]:
-            dias = (date.today() - row[0]).days + 5
+            dias = (date.today() - row[0]).days + 10
         else:
             dias = DIAS_PRIMEIRA_EXECUCAO
 
