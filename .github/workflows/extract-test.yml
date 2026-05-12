@@ -1,0 +1,40 @@
+name: Extract Test (on-demand)
+
+on:
+  workflow_dispatch:
+    inputs:
+      rut:
+        description: 'RUT da empresa (ex: 89.862.200-2)'
+        required: true
+        default: '89.862.200-2'
+      desde:
+        description: 'Data inicial YYYY-MM-DD'
+        required: true
+        default: '2026-01-01'
+      limit:
+        description: 'Máximo de docs a extrair'
+        required: true
+        default: '20'
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: scripts/ingest
+
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b  # v5.3.0
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r ../../requirements.txt
+
+      - name: Extract PDFs
+        run: python extract_docs.py --rut "${{ inputs.rut }}" --desde "${{ inputs.desde }}" --limit "${{ inputs.limit }}"
+        env:
+          NEON_DATABASE_URL: ${{ secrets.DATABASE_URL }}
