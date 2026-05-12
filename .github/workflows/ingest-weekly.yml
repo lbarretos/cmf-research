@@ -26,4 +26,4 @@ jobs:
       - name: Ingest Sanciones CMF
         run: python ingest_sanciones.py
         env:
-          NEON_DATABASE_URL: ${{ secrets.database_url }}
+          NEON_DATABASE_URL: ${{ secrets.DATABASE_URL }}

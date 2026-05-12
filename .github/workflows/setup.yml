@@ -21,12 +21,12 @@ jobs:
       - name: Run migrations
         run: python scripts/run_migrations.py
         env:
-          NEON_DATABASE_URL: ${{ secrets.database_url }}
+          NEON_DATABASE_URL: ${{ secrets.DATABASE_URL }}
 
       - name: Seed companies
         run: python scripts/seed_companies.py
         env:
-          NEON_DATABASE_URL: ${{ secrets.database_url }}
+          NEON_DATABASE_URL: ${{ secrets.DATABASE_URL }}
 
       - name: Validate
         run: |
@@ -45,4 +45,4 @@ jobs:
           print('Setup OK.')
           "
         env:
-          NEON_DATABASE_URL: ${{ secrets.database_url }}
+          NEON_DATABASE_URL: ${{ secrets.DATABASE_URL }}
