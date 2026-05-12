@@ -30,6 +30,51 @@ Após o setup, os scripts rodam automaticamente via GitHub Actions
 (diário para hechos, semanal para sanciones). Configure o Secret
 `NEON_DATABASE_URL` em Settings → Secrets no repositório GitHub.
 
+## Como adicionar uma nova empresa
+
+### 1. Encontrar o RUT no CMF
+
+```
+GET https://www.cmfchile.cl/institucional/mercados/consulta_busqueda.php
+    ?entidad_web=G&valor=<nome_ou_rut_sem_dv>
+```
+O resultado traz o link `entidad.php?rut=<RUT_sem_DV>...`. Calcule o dígito verificador
+se necessário (ver `seed_company.py`).
+
+### 2. Adicionar ao watchlist_cl.csv
+
+```csv
+TICKER,76.196.718-5,NOME OFICIAL CMF S.A.,Setor,ATIVO,
+```
+Insira em ordem alfabética por ticker.
+
+### 3. Rodar o script de bootstrap
+
+```bash
+python scripts/ingest/seed_company.py \
+  --ticker SAAM \
+  --rut 76.196.718-5 \
+  --nome "SOCIEDAD MATRIZ SAAM S.A." \
+  --setor "Portuario/Logistica" \
+  --extract-ata          # opcional: extrai texto do PDF da ata mais recente
+```
+
+O script:
+- Upserta em `companies_cl`
+- Ingesta Hechos Esenciales dos últimos 10 anos
+- Ingesta Acta Ordinária + Extraordinária (pestania=78/79)
+- (com `--extract-ata`) Baixa o PDF e salva texto em `texto_extraido`
+
+Funciona tanto localmente via Neon HTTP API (Windows, porta 443)
+quanto no GitHub Actions via psycopg2 (porta 5432).
+
+### 4. Commitar e fazer push
+
+Os workflows diário/mensal passam a incluir a empresa automaticamente
+a partir do próximo ciclo.
+
+---
+
 ## Como identificar uma empresa
 
 Sempre use RUT como chave. Formato: `93.007.000-9` (com pontos e dígito verificador).
