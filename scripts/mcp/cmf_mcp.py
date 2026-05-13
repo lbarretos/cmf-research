@@ -210,5 +210,60 @@ def buscar_sancoes(rut: str = "") -> str:
     return header + "\n" + "-" * 80 + "\n" + "\n".join(lines)
 
 
+@mcp.tool()
+def buscar_transacoes(
+    rut: str,
+    desde: str = "2020-01-01",
+    ate: str = "2099-12-31",
+    tipo: str = "",
+    limit: int = 50,
+) -> str:
+    """
+    Retorna transações Art. 20 (insider trading) de uma empresa.
+    Parâmetros:
+      rut   — RUT da empresa (ex: 93.007.000-9)
+      desde — data inicial YYYY-MM-DD (padrão: 2020-01-01)
+      ate   — data final YYYY-MM-DD
+      tipo  — 'E' (venda/Enajenación) ou 'A' (compra/Adquisición); vazio = todos
+      limit — máximo de resultados (padrão: 50)
+    Relações comuns: D=Director, G=Gerente, AM=Accionista Mayoritario, C=Cónyuge
+    """
+    tipo_filter = "AND tipo_transacao = $4" if tipo else ""
+    params = [rut, desde, ate, limit] if not tipo else [rut, desde, ate, tipo, limit]
+    limit_param = "$5" if tipo else "$4"
+    rows = _sql(
+        f"""
+        SELECT fecha_transacao, tipo_transacao, nome_sujeto, rut_sujeto,
+               relacion, nemotecnico, num_acciones, precio_unitario,
+               monto_transacao, en_bolsa, observaciones
+        FROM cmf_art20
+        WHERE rut_empresa = $1
+          AND fecha_transacao BETWEEN $2 AND $3
+          {tipo_filter}
+        ORDER BY fecha_transacao DESC
+        LIMIT {limit_param}
+        """,
+        params,
+    )
+    if not rows:
+        return f"Nenhuma transação Art. 20 encontrada para RUT {rut} no período."
+
+    TIPO_LABEL = {"E": "VENDA", "A": "COMPRA"}
+    lines = []
+    for r in rows:
+        tipo_label = TIPO_LABEL.get(r["tipo_transacao"], r["tipo_transacao"])
+        acciones = f"{r['num_acciones']:,}" if r.get("num_acciones") else "—"
+        monto = f"CLP {r['monto_transacao']:,}" if r.get("monto_transacao") else "—"
+        bolsa = "bolsa" if r.get("en_bolsa") else "fora da bolsa"
+        lines.append(
+            f"[{r['fecha_transacao']}] {tipo_label:6} {r['relacion']:4} "
+            f"{r['nome_sujeto'][:35]:35} {r['nemotecnico']:8} {acciones:>12} ações  {monto}"
+        )
+        if r.get("observaciones"):
+            lines.append(f"  obs: {r['observaciones'][:120]}")
+    header = f"{len(rows)} transação(ões) Art. 20 para RUT {rut}:"
+    return header + "\n" + "-" * 100 + "\n" + "\n".join(lines)
+
+
 if __name__ == "__main__":
     mcp.run()

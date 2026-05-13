@@ -19,7 +19,7 @@ WATCHLIST_PATH = Path(__file__).parents[2] / "watchlist_cl.csv"
 
 MAX_PAGES = 50  # guarda contra loop infinito no scraper
 
-_ALLOWED_TABLES = {"companies_cl", "cmf_docs", "cmf_ingest_state", "cmf_sanciones"}
+_ALLOWED_TABLES = {"companies_cl", "cmf_docs", "cmf_ingest_state", "cmf_sanciones", "cmf_art20"}
 _VALID_IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]*$")
 
 _RUT_PATTERN = re.compile(r"^\d{1,2}\.\d{3}\.\d{3}-[\dkK]$")
