@@ -34,9 +34,9 @@ jobs:
 
       - name: Ingest Hechos Esenciales
         run: |
-          ARGS=""
-          if [ "${{ inputs.force_historical }}" = "true" ]; then ARGS="$ARGS --force-historical"; fi
-          if [ -n "${{ inputs.rut }}" ]; then ARGS="$ARGS --rut '${{ inputs.rut }}'"; fi
-          python ingest_hechos.py $ARGS
+          ARGS=()
+          if [ "${{ inputs.force_historical }}" = "true" ]; then ARGS+=("--force-historical"); fi
+          if [ -n "${{ inputs.rut }}" ]; then ARGS+=("--rut" "${{ inputs.rut }}"); fi
+          python ingest_hechos.py "${ARGS[@]}"
         env:
           NEON_DATABASE_URL: ${{ secrets.DATABASE_URL }}
