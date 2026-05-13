@@ -1,3 +1,7 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
 # CMF Research Database
 
 Base de dados de documentos e eventos de empresas abertas chilenas (CMF/Bolsa de Santiago).
@@ -29,6 +33,44 @@ python scripts/ingest/ingest_sanciones.py
 Após o setup, os scripts rodam automaticamente via GitHub Actions
 (diário para hechos, semanal para sanciones). Configure o Secret
 `NEON_DATABASE_URL` em Settings → Secrets no repositório GitHub.
+
+## Comandos comuns
+
+```bash
+# Verificar acessibilidade do portal CMF antes de rodar ingests
+python scripts/preflight/check_cmf_portal.py
+
+# Rodar ingest manualmente (qualquer script funciona localmente)
+python scripts/ingest/ingest_hechos.py
+python scripts/ingest/ingest_sanciones.py
+python scripts/ingest/ingest_actas.py
+
+# Extrair texto de PDFs pendentes para uma empresa
+python scripts/ingest/extract_docs.py --rut 89.862.200-2
+python scripts/ingest/extract_docs.py --rut 89.862.200-2 --desde 2026-01-01 --limit 20
+python scripts/ingest/extract_docs.py --rut 89.862.200-2 --dry-run   # prévia sem salvar
+```
+
+## MCP Server (consulta conversacional via Claude Code)
+
+```bash
+pip install -r scripts/mcp/requirements.txt
+```
+
+Adicionar ao `claude_desktop_config.json` (ou equivalente MCP config):
+```json
+{
+  "mcpServers": {
+    "cmf-research": {
+      "command": "python",
+      "args": ["scripts/mcp/cmf_mcp.py"]
+    }
+  }
+}
+```
+
+Ferramentas disponíveis: `listar_empresas`, `buscar_documentos`, `ler_documento`,
+`buscar_texto` (full-text em PDFs extraídos), `buscar_sancoes`.
 
 ## Como adicionar uma nova empresa
 
@@ -75,6 +117,30 @@ a partir do próximo ciclo.
 
 ---
 
+## Arquitetura
+
+```
+GitHub Actions
+  ingest-daily.yml   (seg–sex 08:30 CLT) → ingest_hechos.py
+  ingest-art20.yml   (seg–sex 09:00 CLT) → ingest_art20.py
+  ingest-weekly.yml  (seg    09:00 CLT)  → ingest_sanciones.py
+  ingest-actas.yml   (dia 1 de cada mês) → ingest_actas.py
+  extract-test.yml   (manual, por RUT)   → extract_docs.py
+        ↓
+  Neon PostgreSQL (companies_cl, cmf_docs, cmf_ingest_state, cmf_sanciones, cmf_art20)
+        ↑
+  cmf_mcp.py  — MCP server para consultas via Claude Code
+```
+
+**Decisões de design importantes:**
+- **IDs determinísticos:** `MD5(rut || fecha || tipo || desc[:200])[:16]` — re-runs são idempotentes.
+- **Ingest incremental:** `cmf_ingest_state` tem `ultima_data` (hechos) e `ultima_data_art20` por empresa; primeira execução busca 10 anos, execuções seguintes buscam a partir dessa data com overlap de 10 dias.
+- **Conexão Windows:** `seed_company.py` detecta falha do psycopg2 (porta 5432 bloqueada) e cai automaticamente para a Neon HTTP API (porta 443).
+- **Match de sanções:** A tabela HTML não tem RUT; o match com a watchlist é feito por substring do nome da empresa após remover sufixos corporativos (S.A., LTDA, etc.).
+- **Art. 20 — dados já estruturados:** diferente de `cmf_docs` (que tem link para PDF), `cmf_art20` armazena todos os campos diretamente da tabela HTML — sem etapa adicional de extração. O campo `observaciones` pode ser truncado pelo próprio portal CMF (~251 chars).
+
+---
+
 ## Como identificar uma empresa
 
 Sempre use RUT como chave. Formato: `93.007.000-9` (com pontos e dígito verificador).
@@ -92,6 +158,8 @@ SELECT rut, ticker, nome_cmf FROM companies_cl WHERE nome_cmf ILIKE '%falabella%
 ### `companies_cl` — watchlist de empresas cobertas
 `rut (PK), ticker, nome_cmf, setor, status`
 
+`status = 'PENDENTE'` → empresa não encontrada no portal CMF; ignorada nos ingests.
+
 ### `cmf_docs` — Hechos Esenciales e outros eventos
 `id (PK), rut_empresa, ticker, fecha, tipo, descripcion, link_download,`
 `texto_extraido (NULL = não extraído), extracao_falhou`
@@ -99,13 +167,26 @@ SELECT rut, ticker, nome_cmf FROM companies_cl WHERE nome_cmf ILIKE '%falabella%
 **Tipos relevantes:**
 - `'Hecho Esencial'` — eventos materiais (equivalente ao Fato Relevante CVM)
 - `'Información de Interés'` — comunicados gerais
+- `'Acta Junta Ordinaria'` / `'Acta Junta Extraordinaria'` — atas de assembleia
 
 ### `cmf_ingest_state` — controle de ingest por empresa
 `rut_empresa (PK), ultima_data`
 
 ### `cmf_sanciones` — sanções regulatórias da CMF
 `id (PK), entidade_sancionada, rut_sancionado, rut_empresa_watchlist,`
-`es_watchlist, fecha_sancion, tipo_sancion, monto_clp, descripcion`
+`es_watchlist, fecha_sancion, tipo_sancion, monto_clp, descripcion, link_download`
+
+### `cmf_art20` — transações Art. 20 (insider trading)
+`id (PK), rut_empresa, ticker, tipo_persona, es_extranjero, rut_sujeto, nome_sujeto,`
+`relacion, relacion_outro, fecha_transacao, fecha_comunicacao, tipo_transacao,`
+`tipo_transacao_outro, tipo_valor, nemotecnico, serie, num_acciones, precio_unitario,`
+`monto_transacao, en_bolsa, observaciones, modifica_info`
+
+**Campos chave:**
+- `tipo_transacao`: `'E'` = Enajenación (venda), `'A'` = Adquisición (compra); outros códigos existem (ex: `'SVPE'`)
+- `relacion`: código da relação do insider — `D`=Director, `G`=Gerente, `AM`=Accionista Mayoritario, `C`=Cónyuge, `EDI`=Entidad de Interés
+- `monto_transacao`: pode ser `1` (sentinel) quando o portal não permite informar preço — verificar `observaciones`
+- `observaciones`: truncado a ~251 chars pelo portal CMF
 
 ---
 
@@ -138,6 +219,28 @@ SELECT fecha_sancion, tipo_sancion, monto_clp, descripcion
 FROM cmf_sanciones
 WHERE rut_empresa_watchlist = '<RUT>'
 ORDER BY fecha_sancion DESC;
+```
+
+### Transações Art. 20 de uma empresa (insider trading)
+```sql
+SELECT fecha_transacao, tipo_transacao, nome_sujeto, relacion,
+       nemotecnico, num_acciones, monto_transacao, en_bolsa, observaciones
+FROM cmf_art20
+WHERE rut_empresa = '<RUT>'
+ORDER BY fecha_transacao DESC
+LIMIT 30;
+```
+
+### Cruzar Art. 20 com Hechos Esenciales (triangulação)
+```sql
+SELECT a.fecha_transacao, a.tipo_transacao, a.nome_sujeto, a.num_acciones,
+       h.fecha AS fecha_hecho, h.descripcion AS hecho
+FROM cmf_art20 a
+JOIN cmf_docs h ON h.rut_empresa = a.rut_empresa
+  AND h.fecha BETWEEN a.fecha_transacao - 7 AND a.fecha_transacao + 7
+  AND h.tipo = 'Hecho Esencial'
+WHERE a.rut_empresa = '<RUT>'
+ORDER BY a.fecha_transacao DESC;
 ```
 
 ### Todas as sanções CMF (incluindo não-watchlist)
@@ -182,30 +285,27 @@ GET https://www.cmfchile.cl/institucional/mercados/entidad.php
 - `pestania=79 + tipo_junta=E` → Acta Junta Extraordinaria
 
 Retorna link com texto "Acta Junta Ordinaria DD/MM/YYYY (la última celebrada)".
-**Cobertura verificada (mai/2026):** todas as 88 empresas da watchlist têm Acta Junta
-Ordinaria via pestania=78. Nenhuma inserção manual necessária.
-78/88 têm Acta Extraordinaria via pestania=79; as 10 restantes nunca realizaram
-junta extraordinária ou usam canal diferente:
+**Cobertura verificada (mai/2026):** 88/88 empresas têm Acta Ordinaria.
+78/88 têm Acta Extraordinaria; as 10 sem cobertura (nunca realizaram ou usam canal diferente):
 ANDINA, ENAEX, CAP, FORUS, BESALCO, SONDA, ELECMETAL, INVERCAP, SOCOVESA, FEPASA.
 
-Script: `scripts/ingest/ingest_actas.py` | Workflow: `ingest-actas.yml` (mensal, dia 1)
-
-### Transacciones Art.20 — insider trading (pestania=50) — SEGUNDO SPRINT
+### Transacciones Art.20 — insider trading
 
 ```
 GET https://www.cmfchile.cl/institucional/inc/tra/art_20.php
     ?soc=<RUT_sem_DV>&desde=&hasta=&dias=365
 ```
-Retorna tabela com: Tipo Pessoa, RUT Sujeto, Nome/Razão Social, Relacion, Fecha Transação,
-Tipo Transação (E=Enajenación/venda, A=Adquisición/compra), Tipo Valor, Nemotécnico (ticker),
-N° Ações, Preço, Monto.
+Retorna tabela HTML com 22 colunas. Primeiras 3 linhas: nome da empresa, RUT, cabeçalhos.
+Dados a partir da linha 4. RUT e DV do sujeto vêm em colunas separadas — juntar como `RUT-DV`.
+Tipo Transação: `E`=Enajenación (venda), `A`=Adquisición (compra); outros códigos existem.
+Script: `scripts/ingest/ingest_art20.py` | Workflow: `ingest-art20.yml` (diário, seg–sex)
 
 ### Sanções (HTML estático)
 
 ```
 GET https://www.cmfchile.cl/institucional/sanciones/sanciones_mercados_entidad.php
 ```
-1459 linhas, colunas: `Nº | FECHA | MATERIA | ARCHIVO`. Sem RUT na tabela.
+1459 linhas, colunas: `Nº | FECHA | MATERIA | ARQUIVO`. Sem RUT na tabela.
 Match com watchlist via busca de nome no campo MATERIA.
 
 ## Conexão Neon
