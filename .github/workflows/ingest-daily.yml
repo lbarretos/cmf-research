@@ -4,6 +4,15 @@ on:
   schedule:
     - cron: '30 11 * * 1-5'  # dias úteis 11:30 UTC (08:30 CLT)
   workflow_dispatch:
+    inputs:
+      force_historical:
+        description: 'Forçar re-ingest de 10 anos (ignora cmf_ingest_state)'
+        type: boolean
+        default: false
+      rut:
+        description: 'RUT específico (vazio = toda a watchlist, ex: 76.455.830-8)'
+        required: false
+        default: ''
 
 jobs:
   ingest-hechos:
@@ -24,6 +33,10 @@ jobs:
         run: pip install -r ../../requirements.txt
 
       - name: Ingest Hechos Esenciales
-        run: python ingest_hechos.py
+        run: |
+          ARGS=""
+          if [ "${{ inputs.force_historical }}" = "true" ]; then ARGS="$ARGS --force-historical"; fi
+          if [ -n "${{ inputs.rut }}" ]; then ARGS="$ARGS --rut '${{ inputs.rut }}'"; fi
+          python ingest_hechos.py $ARGS
         env:
           NEON_DATABASE_URL: ${{ secrets.DATABASE_URL }}

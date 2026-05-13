@@ -126,8 +126,29 @@ def download_hechos_por_rut(rut: str, dias: int) -> List[Dict]:
 
 
 def main():
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--force-historical",
+        action="store_true",
+        help="Ignora cmf_ingest_state e força dias=3650 para todas as empresas "
+             "(re-ingest completo do histórico de 10 anos).",
+    )
+    parser.add_argument(
+        "--rut",
+        default=None,
+        help="Processa apenas este RUT (ex: 76.455.830-8).",
+    )
+    args = parser.parse_args()
+
     conn = get_db()
     watchlist = load_watchlist()
+    if args.rut:
+        if args.rut not in watchlist:
+            print(f"ERRO: RUT {args.rut!r} não encontrado na watchlist.", file=sys.stderr)
+            sys.exit(1)
+        watchlist = {args.rut: watchlist[args.rut]}
+
     errors = 0
 
     for rut, info in watchlist.items():
@@ -141,12 +162,14 @@ def main():
             )
             row = cur.fetchone()
 
-        if row and row[0]:
+        if args.force_historical:
+            dias = DIAS_PRIMEIRA_EXECUCAO
+        elif row and row[0]:
             dias = (date.today() - row[0]).days + 10
         else:
             dias = DIAS_PRIMEIRA_EXECUCAO
 
-        print(f"  Baixando últimos {dias} dias...")
+        print(f"  Baixando últimos {dias} dias{' (force-historical)' if args.force_historical else ''}...")
         try:
             docs = download_hechos_por_rut(rut, dias=dias)
         except Exception as e:

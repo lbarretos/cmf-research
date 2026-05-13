@@ -46,10 +46,15 @@ def fetch_pdf_text(url: str) -> str:
         return "\n\n".join(parts)
 
 
-def get_pending_docs(conn, rut: str, desde: date, limit: int):
+def get_pending_docs(conn, rut: str, desde: date, limit: int, tipo: str = ""):
+    tipo_filter = "AND tipo = %s" if tipo else ""
+    params = [rut, desde]
+    if tipo:
+        params.append(tipo)
+    params.append(limit)
     with conn.cursor() as cur:
         cur.execute(
-            """
+            f"""
             SELECT id, fecha, tipo, descripcion, link_download
             FROM cmf_docs
             WHERE rut_empresa = %s
@@ -57,10 +62,11 @@ def get_pending_docs(conn, rut: str, desde: date, limit: int):
               AND link_download IS NOT NULL
               AND texto_extraido IS NULL
               AND (extracao_falhou IS NULL OR extracao_falhou = FALSE)
+              {tipo_filter}
             ORDER BY fecha DESC
             LIMIT %s
             """,
-            (rut, desde, limit),
+            params,
         )
         return cur.fetchall()
 
@@ -83,33 +89,22 @@ def mark_failed(conn, doc_id: str):
     conn.commit()
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--rut", required=True)
-    parser.add_argument("--desde", default=f"{date.today().year}-01-01")
-    parser.add_argument("--limit", type=int, default=50)
-    parser.add_argument("--dry-run", action="store_true", help="Não salva no banco")
-    args = parser.parse_args()
-
-    desde = date.fromisoformat(args.desde)
-    conn = get_db()
-
-    docs = get_pending_docs(conn, args.rut, desde, args.limit)
-    print(f"Documentos pendentes ({args.rut}, desde {desde}): {len(docs)}")
+def extract_for_rut(conn, rut: str, ticker: str, desde: date, limit: int,
+                    tipo: str, dry_run: bool) -> tuple[int, int]:
+    """Extrai documentos pendentes para um RUT. Retorna (ok, falhou)."""
+    docs = get_pending_docs(conn, rut, desde, limit, tipo)
+    tipo_label = f" [{tipo}]" if tipo else ""
+    print(f"\n→ {ticker} ({rut}){tipo_label}: {len(docs)} pendentes")
 
     ok = falhou = 0
-    for doc_id, fecha, tipo, descricao, link in docs:
-        print(f"\n  [{fecha}] {descricao[:80]}")
-        print(f"  {link}")
-        if args.dry_run:
-            print("  [dry-run] pulando extração")
+    for doc_id, fecha, doc_tipo, descricao, link in docs:
+        print(f"  [{fecha}] {descricao[:70]}")
+        if dry_run:
+            print("  [dry-run] pulando")
             continue
         try:
             texto = fetch_pdf_text(link)
-            char_count = len(texto)
-            preview = texto[:300].replace("\n", " ")
-            print(f"  OK — {char_count} chars extraídos")
-            print(f"  Preview: {preview}...")
+            print(f"  OK — {len(texto):,} chars")
             mark_extracted(conn, doc_id, texto)
             ok += 1
         except Exception as e:
@@ -118,8 +113,52 @@ def main():
             falhou += 1
         time.sleep(REQUEST_DELAY_S)
 
-    conn.close()
-    print(f"\nConcluído: {ok} OK, {falhou} falhas.")
+    return ok, falhou
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Extrai texto de PDFs de cmf_docs e salva em texto_extraido."
+    )
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--rut", help="Processa apenas este RUT (ex: 89.862.200-2)")
+    group.add_argument("--all", dest="all_companies", action="store_true",
+                       help="Processa toda a watchlist")
+    parser.add_argument("--desde", default="2016-01-01",
+                        help="Data mínima dos documentos (default: 2016-01-01)")
+    parser.add_argument("--limit", type=int, default=50,
+                        help="Máximo de docs por empresa (default: 50)")
+    parser.add_argument("--tipo", default="Hecho Esencial",
+                        help="Filtrar por tipo de documento "
+                             "(default: 'Hecho Esencial'; '' = todos os tipos)")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="Mostra o que seria extraído sem salvar")
+    args = parser.parse_args()
+
+    desde = date.fromisoformat(args.desde)
+    conn = get_db()
+
+    if args.all_companies:
+        from utils import load_watchlist
+        watchlist = load_watchlist()
+        total_ok = total_falhou = 0
+        for rut, info in watchlist.items():
+            ok, falhou = extract_for_rut(
+                conn, rut, info["ticker"], desde, args.limit, args.tipo, args.dry_run
+            )
+            total_ok += ok
+            total_falhou += falhou
+        conn.close()
+        print(f"\nTotal: {total_ok} OK, {total_falhou} falhas.")
+    else:
+        from utils import load_watchlist
+        watchlist = load_watchlist()
+        ticker = watchlist.get(args.rut, {}).get("ticker", args.rut)
+        ok, falhou = extract_for_rut(
+            conn, args.rut, ticker, desde, args.limit, args.tipo, args.dry_run
+        )
+        conn.close()
+        print(f"\nConcluído: {ok} OK, {falhou} falhas.")
 
 
 if __name__ == "__main__":
