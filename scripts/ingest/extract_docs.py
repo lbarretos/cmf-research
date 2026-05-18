@@ -5,21 +5,54 @@ Uso:
   python extract_docs.py --rut 89.862.200-2 --desde 2026-01-01
   python extract_docs.py --rut 89.862.200-2 --limit 5 --dry-run
 
-Baixa os PDFs via link_download, extrai texto com pdfplumber e salva
-em cmf_docs.texto_extraido. Marca extracao_falhou=True se falhar.
+Cadeia de extração por doc:
+  1. pdfplumber  — extrai texto de PDFs digitais (rápido, sem dependências extras)
+  2. pytesseract — OCR para PDFs escaneados (imagens sem camada de texto)
+  Se ambos falharem, marca extracao_falhou=TRUE.
+
+Baixa os PDFs via link_download e salva resultado em cmf_docs.texto_extraido.
 """
 import argparse
 import io
+import os
 import sys
 import time
 from datetime import date
 from pathlib import Path
+from urllib.parse import urlparse
 
 import httpx
 import pdfplumber
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).parents[2] / ".env")
 
 sys.path.insert(0, str(Path(__file__).parent))
-from utils import get_db
+
+_DB_URL = os.environ.get("NEON_DATABASE_URL", "")
+_HTTP_URL = f"https://{urlparse(_DB_URL).hostname}/sql" if _DB_URL else ""
+
+
+def _sql(query: str, params: list | None = None) -> list:
+    """Executa SQL via Neon HTTP API (porta 443 — funciona no Windows)."""
+    resp = httpx.post(
+        _HTTP_URL,
+        json={"query": query, "params": params or []},
+        headers={"Neon-Connection-String": _DB_URL, "Content-Type": "application/json"},
+        timeout=30,
+    )
+    resp.raise_for_status()
+    return resp.json().get("rows", [])
+
+# OCR — opcional. Se não instalados, OCR é desabilitado graciosamente.
+try:
+    from pdf2image import convert_from_bytes
+    import pytesseract
+    _OCR_AVAILABLE = True
+except ImportError:
+    convert_from_bytes = None  # type: ignore
+    pytesseract = None         # type: ignore
+    _OCR_AVAILABLE = False
 
 HEADERS = {
     "User-Agent": (
@@ -30,69 +63,102 @@ HEADERS = {
     "Accept-Language": "es-CL,es;q=0.9",
 }
 REQUEST_DELAY_S = 1.5
-MAX_PAGES_PDF = 30  # extrai no máximo 30 páginas por doc
+MAX_PAGES_PDF = 30
+OCR_MIN_CHARS = 50  # descarta OCR que retornou lixo (abaixo disso = falha)
 
 
-def fetch_pdf_text(url: str) -> str:
+def extract_text(pdf_bytes: bytes) -> tuple[str, str]:
+    """Extrai texto de um PDF. Retorna (texto, metodo).
+
+    metodo: 'pdfplumber' | 'ocr' | '' (todos falharam)
+
+    Tenta pdfplumber primeiro. Se retornar vazio, cai para OCR com
+    pytesseract. Se OCR também falhar ou retornar menos de OCR_MIN_CHARS
+    caracteres úteis, retorna ('', '').
+    """
+    # Tentativa 1: pdfplumber (PDFs digitais com camada de texto)
+    try:
+        with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
+            parts = []
+            for page in pdf.pages[:MAX_PAGES_PDF]:
+                t = page.extract_text()
+                if t:
+                    parts.append(t.strip())
+            if parts:
+                return "\n\n".join(parts), "pdfplumber"
+    except Exception:
+        pass
+
+    # Tentativa 2: OCR — para PDFs escaneados (imagens sem camada de texto)
+    if not _OCR_AVAILABLE:
+        return "", ""
+    try:
+        images = convert_from_bytes(pdf_bytes, dpi=200, first_page=1, last_page=10)
+        parts = []
+        for img in images:
+            t = pytesseract.image_to_string(img, lang="spa")
+            if t and t.strip():
+                parts.append(t.strip())
+        texto = "\n\n".join(parts)
+        if len(texto) >= OCR_MIN_CHARS:
+            return texto, "ocr"
+    except Exception:
+        pass
+
+    return "", ""
+
+
+def fetch_and_extract(url: str) -> tuple[str, str]:
+    """Baixa PDF e extrai texto. Retorna (texto, metodo)."""
     r = httpx.get(url, headers=HEADERS, timeout=30, follow_redirects=True)
     r.raise_for_status()
-    with pdfplumber.open(io.BytesIO(r.content)) as pdf:
-        pages = pdf.pages[:MAX_PAGES_PDF]
-        parts = []
-        for page in pages:
-            text = page.extract_text()
-            if text:
-                parts.append(text.strip())
-        return "\n\n".join(parts)
+    return extract_text(r.content)
 
 
-def get_pending_docs(conn, rut: str, desde: date, limit: int, tipo: str = ""):
-    tipo_filter = "AND tipo = %s" if tipo else ""
-    params = [rut, desde]
+def get_pending_docs(rut: str, desde: date, limit: int, tipo: str = "") -> list:
+    tipo_filter = "AND tipo = $3" if tipo else ""
+    params: list = [rut, str(desde)]
     if tipo:
         params.append(tipo)
     params.append(limit)
-    with conn.cursor() as cur:
-        cur.execute(
-            f"""
-            SELECT id, fecha, tipo, descripcion, link_download
-            FROM cmf_docs
-            WHERE rut_empresa = %s
-              AND fecha >= %s
-              AND link_download IS NOT NULL
-              AND texto_extraido IS NULL
-              AND (extracao_falhou IS NULL OR extracao_falhou = FALSE)
-              {tipo_filter}
-            ORDER BY fecha DESC
-            LIMIT %s
-            """,
-            params,
-        )
-        return cur.fetchall()
+    next_param = len(params)
+    query = f"""
+        SELECT id, fecha::text AS fecha, tipo, descripcion, link_download
+        FROM cmf_docs
+        WHERE rut_empresa = $1
+          AND fecha >= $2
+          AND link_download IS NOT NULL
+          AND texto_extraido IS NULL
+          AND (extracao_falhou IS NULL OR extracao_falhou = FALSE)
+          {tipo_filter}
+        ORDER BY fecha DESC
+        LIMIT ${next_param}
+    """
+    rows = _sql(query, params)
+    return [(r["id"], r["fecha"], r["tipo"], r["descripcion"], r["link_download"])
+            for r in rows]
 
 
-def mark_extracted(conn, doc_id: str, texto: str):
-    with conn.cursor() as cur:
-        cur.execute(
-            "UPDATE cmf_docs SET texto_extraido = %s, extracao_falhou = FALSE WHERE id = %s",
-            (texto, doc_id),
-        )
-    conn.commit()
+def mark_extracted(doc_id: str, texto: str, metodo: str) -> None:
+    _sql(
+        """UPDATE cmf_docs
+           SET texto_extraido = $1, extracao_falhou = FALSE, metodo_extracao = $2
+           WHERE id = $3""",
+        [texto, metodo, doc_id],
+    )
 
 
-def mark_failed(conn, doc_id: str):
-    with conn.cursor() as cur:
-        cur.execute(
-            "UPDATE cmf_docs SET extracao_falhou = TRUE WHERE id = %s",
-            (doc_id,),
-        )
-    conn.commit()
+def mark_failed(doc_id: str) -> None:
+    _sql(
+        "UPDATE cmf_docs SET extracao_falhou = TRUE WHERE id = $1",
+        [doc_id],
+    )
 
 
-def extract_for_rut(conn, rut: str, ticker: str, desde: date, limit: int,
+def extract_for_rut(rut: str, ticker: str, desde: date, limit: int,
                     tipo: str, dry_run: bool) -> tuple[int, int]:
     """Extrai documentos pendentes para um RUT. Retorna (ok, falhou)."""
-    docs = get_pending_docs(conn, rut, desde, limit, tipo)
+    docs = get_pending_docs(rut, desde, limit, tipo)
     tipo_label = f" [{tipo}]" if tipo else ""
     print(f"\n→ {ticker} ({rut}){tipo_label}: {len(docs)} pendentes")
 
@@ -103,13 +169,18 @@ def extract_for_rut(conn, rut: str, ticker: str, desde: date, limit: int,
             print("  [dry-run] pulando")
             continue
         try:
-            texto = fetch_pdf_text(link)
-            print(f"  OK — {len(texto):,} chars")
-            mark_extracted(conn, doc_id, texto)
-            ok += 1
+            texto, metodo = fetch_and_extract(link)
+            if metodo == "":
+                print(f"  FALHOU — sem texto (pdfplumber + OCR sem resultado)", file=sys.stderr)
+                mark_failed(doc_id)
+                falhou += 1
+            else:
+                print(f"  OK [{metodo}] — {len(texto):,} chars")
+                mark_extracted(doc_id, texto, metodo)
+                ok += 1
         except Exception as e:
             print(f"  ERRO: {e}", file=sys.stderr)
-            mark_failed(conn, doc_id)
+            mark_failed(doc_id)
             falhou += 1
         time.sleep(REQUEST_DELAY_S)
 
@@ -135,29 +206,29 @@ def main():
                         help="Mostra o que seria extraído sem salvar")
     args = parser.parse_args()
 
+    if not _DB_URL:
+        print("ERRO: NEON_DATABASE_URL não configurado.", file=sys.stderr)
+        sys.exit(1)
+
     desde = date.fromisoformat(args.desde)
-    conn = get_db()
+
+    from utils import load_watchlist
+    watchlist = load_watchlist()
 
     if args.all_companies:
-        from utils import load_watchlist
-        watchlist = load_watchlist()
         total_ok = total_falhou = 0
         for rut, info in watchlist.items():
             ok, falhou = extract_for_rut(
-                conn, rut, info["ticker"], desde, args.limit, args.tipo, args.dry_run
+                rut, info["ticker"], desde, args.limit, args.tipo, args.dry_run
             )
             total_ok += ok
             total_falhou += falhou
-        conn.close()
         print(f"\nTotal: {total_ok} OK, {total_falhou} falhas.")
     else:
-        from utils import load_watchlist
-        watchlist = load_watchlist()
         ticker = watchlist.get(args.rut, {}).get("ticker", args.rut)
         ok, falhou = extract_for_rut(
-            conn, args.rut, ticker, desde, args.limit, args.tipo, args.dry_run
+            args.rut, ticker, desde, args.limit, args.tipo, args.dry_run
         )
-        conn.close()
         print(f"\nConcluído: {ok} OK, {falhou} falhas.")
 
 
