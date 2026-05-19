@@ -69,19 +69,23 @@ def listar_empresas() -> str:
 @mcp.tool()
 def buscar_documentos(
     rut: str,
-    desde: str = "2025-01-01",
+    desde: str = "2023-01-01",
     ate: str = "2099-12-31",
     tipo: str = "",
-    limit: int = 30,
+    limit: int = 50,
 ) -> str:
     """
     Lista hechos esenciales de uma empresa por RUT.
     Parâmetros:
       rut   — RUT no formato 89.862.200-2
-      desde — data inicial YYYY-MM-DD (padrão: 2025-01-01)
+      desde — data inicial YYYY-MM-DD (padrão: 2023-01-01 — 2 anos de contexto)
       ate   — data final YYYY-MM-DD
       tipo  — filtro de tipo ('Hecho Esencial', 'Información de Interés', etc.)
-      limit — máximo de resultados (padrão: 30)
+      limit — máximo de resultados (padrão: 50)
+
+    Dica: para dividendos, use buscar_texto(rut, 'dividendo') que busca no
+    conteúdo extraído dos PDFs e distingue provisórios de definitivos.
+    Para cobrir anúncios do exercício anterior, use desde='2022-01-01'.
     """
     tipo_filter = "AND tipo = $4" if tipo else ""
     params = [rut, desde, ate, limit] if not tipo else [rut, desde, ate, tipo, limit]
@@ -147,6 +151,10 @@ def buscar_texto(rut: str, termo: str, limit: int = 10) -> str:
       rut   — RUT da empresa (ex: 89.862.200-2)
       termo — palavra ou frase a buscar
       limit — máximo de resultados (padrão: 10)
+
+    Para dividendos: busque 'dividendo definitivo' para separar do provisório.
+    O definitivo é aprovado em Junta Ordinária (abril-maio) e cancela/complementa
+    o provisório declarado ao longo do ano. Se retornar vazio, tente 'dividendo'.
     """
     rows = _sql(
         """
