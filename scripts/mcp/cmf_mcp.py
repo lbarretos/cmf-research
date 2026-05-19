@@ -176,20 +176,31 @@ def buscar_texto(rut: str, termo: str, limit: int = 10) -> str:
 @mcp.tool()
 def buscar_sancoes(rut: str = "") -> str:
     """
-    Retorna sanções CMF. Se rut for informado, filtra pela empresa da watchlist.
+    Retorna sanções CMF. Se rut for informado, filtra pela empresa da watchlist
+    e por todas as suas subsidiárias/marcas registradas na tabela company_aliases.
     Sem rut, retorna as 30 sanções mais recentes de toda a base.
     """
     if rut:
         rows = _sql(
             """
-            SELECT fecha_sancion, tipo_sancion, monto_clp, descripcion
-            FROM cmf_sanciones
-            WHERE rut_empresa_watchlist = $1
+            SELECT s.fecha_sancion, s.tipo_sancion, s.monto_clp, s.descripcion,
+                   s.entidade_sancionada
+            FROM cmf_sanciones s
+            WHERE s.rut_empresa_watchlist = $1
+            UNION
+            SELECT s.fecha_sancion, s.tipo_sancion, s.monto_clp, s.descripcion,
+                   s.entidade_sancionada
+            FROM cmf_sanciones s
+            WHERE EXISTS (
+                SELECT 1 FROM company_aliases a
+                WHERE a.rut_holding = $1
+                  AND s.descripcion ILIKE '%' || a.alias || '%'
+            )
             ORDER BY fecha_sancion DESC
             """,
             [rut],
         )
-        header = f"Sanções para RUT {rut}:"
+        header = f"Sanções para RUT {rut} (holding + subsidiárias):"
     else:
         rows = _sql(
             """

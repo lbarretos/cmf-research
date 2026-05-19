@@ -35,15 +35,28 @@ HEADERS = {
 _CORPORATE_SUFFIXES = (" sa", " s.a.", " s. a.", " spa", " s.p.a.", " ltda", " s.a.p.", " ag")
 
 
-def _build_termos(watchlist: Dict) -> Dict:
-    """Deriva termos de busca do nome_cmf de cada empresa da watchlist."""
+def _load_aliases(conn) -> Dict[str, List[str]]:
+    """Carrega aliases da tabela company_aliases (rut_holding → [alias, ...])."""
+    aliases: Dict[str, List[str]] = {}
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT rut_holding, alias FROM company_aliases")
+            for rut, alias in cur.fetchall():
+                aliases.setdefault(rut, []).append(alias.lower())
+    except Exception:
+        pass  # tabela pode não existir ainda
+    return aliases
+
+
+def _build_termos(watchlist: Dict, aliases: Dict[str, List[str]] = None) -> Dict:
+    """Deriva termos de busca do nome_cmf + aliases de cada empresa da watchlist."""
     termos = {}
     for rut, info in watchlist.items():
         nombre = info["nome_cmf"].lower()
         for suffix in _CORPORATE_SUFFIXES:
             if nombre.endswith(suffix):
                 nombre = nombre[: -len(suffix)].strip()
-        termos[rut] = [nombre]
+        termos[rut] = [nombre] + (aliases.get(rut, []) if aliases else [])
     return termos
 
 
@@ -130,7 +143,8 @@ def process(raw: list[dict], termos: Dict) -> list[dict]:
 
 def main():
     conn = get_db()
-    termos = _build_termos(load_watchlist(skip_pending=True))
+    aliases = _load_aliases(conn)
+    termos = _build_termos(load_watchlist(skip_pending=True), aliases)
 
     print("→ Baixando tabela de sanções CMF...")
     raw = download_sanciones()
