@@ -32,11 +32,19 @@ jobs:
       - name: Install dependencies
         run: pip install -r ../../requirements.txt
 
+      - name: Install OCR tools
+        run: sudo apt-get install -y tesseract-ocr tesseract-ocr-spa poppler-utils
+
       - name: Ingest Hechos Esenciales
         run: |
           ARGS=()
           if [ "${{ inputs.force_historical }}" = "true" ]; then ARGS+=("--force-historical"); fi
           if [ -n "${{ inputs.rut }}" ]; then ARGS+=("--rut" "${{ inputs.rut }}"); fi
           python ingest_hechos.py "${ARGS[@]}"
+        env:
+          NEON_DATABASE_URL: ${{ secrets.DATABASE_URL }}
+
+      - name: Extrair texto dos Hechos Esenciales
+        run: python extract_docs.py --all --tipo "Hecho Esencial" --limit 10
         env:
           NEON_DATABASE_URL: ${{ secrets.DATABASE_URL }}

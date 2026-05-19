@@ -27,3 +27,11 @@ jobs:
         run: python ingest_actas.py
         env:
           NEON_DATABASE_URL: ${{ secrets.DATABASE_URL }}
+
+      - name: Extrair texto das Actas
+        run: |
+          for tipo in "Acta Junta Ordinaria" "Acta Junta Extraordinaria"; do
+            python extract_docs.py --all --tipo "$tipo" --limit 5
+          done
+        env:
+          NEON_DATABASE_URL: ${{ secrets.DATABASE_URL }}
