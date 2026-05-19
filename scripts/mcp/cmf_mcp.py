@@ -69,19 +69,23 @@ def listar_empresas() -> str:
 @mcp.tool()
 def buscar_documentos(
     rut: str,
-    desde: str = "2025-01-01",
+    desde: str = "2023-01-01",
     ate: str = "2099-12-31",
     tipo: str = "",
-    limit: int = 30,
+    limit: int = 50,
 ) -> str:
     """
     Lista hechos esenciales de uma empresa por RUT.
     Parâmetros:
       rut   — RUT no formato 89.862.200-2
-      desde — data inicial YYYY-MM-DD (padrão: 2025-01-01)
+      desde — data inicial YYYY-MM-DD (padrão: 2023-01-01 — 2 anos de contexto)
       ate   — data final YYYY-MM-DD
       tipo  — filtro de tipo ('Hecho Esencial', 'Información de Interés', etc.)
-      limit — máximo de resultados (padrão: 30)
+      limit — máximo de resultados (padrão: 50)
+
+    Dica: para dividendos, use buscar_texto(rut, 'dividendo') que busca no
+    conteúdo extraído dos PDFs e distingue provisórios de definitivos.
+    Para cobrir anúncios do exercício anterior, use desde='2022-01-01'.
     """
     tipo_filter = "AND tipo = $4" if tipo else ""
     params = [rut, desde, ate, limit] if not tipo else [rut, desde, ate, tipo, limit]
@@ -147,6 +151,10 @@ def buscar_texto(rut: str, termo: str, limit: int = 10) -> str:
       rut   — RUT da empresa (ex: 89.862.200-2)
       termo — palavra ou frase a buscar
       limit — máximo de resultados (padrão: 10)
+
+    Para dividendos: busque 'dividendo definitivo' para separar do provisório.
+    O definitivo é aprovado em Junta Ordinária (abril-maio) e cancela/complementa
+    o provisório declarado ao longo do ano. Se retornar vazio, tente 'dividendo'.
     """
     rows = _sql(
         """
@@ -176,20 +184,31 @@ def buscar_texto(rut: str, termo: str, limit: int = 10) -> str:
 @mcp.tool()
 def buscar_sancoes(rut: str = "") -> str:
     """
-    Retorna sanções CMF. Se rut for informado, filtra pela empresa da watchlist.
+    Retorna sanções CMF. Se rut for informado, filtra pela empresa da watchlist
+    e por todas as suas subsidiárias/marcas registradas na tabela company_aliases.
     Sem rut, retorna as 30 sanções mais recentes de toda a base.
     """
     if rut:
         rows = _sql(
             """
-            SELECT fecha_sancion, tipo_sancion, monto_clp, descripcion
-            FROM cmf_sanciones
-            WHERE rut_empresa_watchlist = $1
+            SELECT s.fecha_sancion, s.tipo_sancion, s.monto_clp, s.descripcion,
+                   s.entidade_sancionada
+            FROM cmf_sanciones s
+            WHERE s.rut_empresa_watchlist = $1
+            UNION
+            SELECT s.fecha_sancion, s.tipo_sancion, s.monto_clp, s.descripcion,
+                   s.entidade_sancionada
+            FROM cmf_sanciones s
+            WHERE EXISTS (
+                SELECT 1 FROM company_aliases a
+                WHERE a.rut_holding = $1
+                  AND s.descripcion ILIKE '%' || a.alias || '%'
+            )
             ORDER BY fecha_sancion DESC
             """,
             [rut],
         )
-        header = f"Sanções para RUT {rut}:"
+        header = f"Sanções para RUT {rut} (holding + subsidiárias):"
     else:
         rows = _sql(
             """
