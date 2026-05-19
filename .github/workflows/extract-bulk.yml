@@ -48,10 +48,11 @@ jobs:
 
       - name: Extract PDFs (all companies)
         run: |
-          python extract_docs.py \
-            --all \
-            --limit "${{ inputs.limit || '50' }}" \
-            --desde "${{ inputs.desde || '2016-01-01' }}" \
-            --tipo "${{ inputs.tipo || 'Hecho Esencial' }}"
+          ARGS=(python extract_docs.py --all
+            --limit "${{ inputs.limit || '50' }}"
+            --desde "${{ inputs.desde || '2016-01-01' }}")
+          TIPO="${{ inputs.tipo }}"
+          [[ -n "$TIPO" ]] && ARGS+=(--tipo "$TIPO")
+          "${ARGS[@]}"
         env:
           NEON_DATABASE_URL: ${{ secrets.DATABASE_URL }}
