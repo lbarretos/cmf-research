@@ -88,8 +88,7 @@ def buscar_documentos(
     Para cobrir anúncios do exercício anterior, use desde='2022-01-01'.
     """
     tipo_filter = "AND tipo = $4" if tipo else ""
-    params = [rut, desde, ate, limit] if not tipo else [rut, desde, ate, tipo, limit]
-    limit_param = "$5" if tipo else "$4"
+    params = [rut, desde, ate] if not tipo else [rut, desde, ate, tipo]
     rows = _sql(
         f"""
         SELECT id, fecha, tipo, descripcion,
@@ -100,7 +99,7 @@ def buscar_documentos(
           AND fecha BETWEEN $2 AND $3
           {tipo_filter}
         ORDER BY fecha DESC
-        LIMIT {limit_param}
+        LIMIT {int(limit)}
         """,
         params,
     )
@@ -157,16 +156,16 @@ def buscar_texto(rut: str, termo: str, limit: int = 10) -> str:
     o provisório declarado ao longo do ano. Se retornar vazio, tente 'dividendo'.
     """
     rows = _sql(
-        """
+        f"""
         SELECT id, fecha, tipo, descripcion,
                LEFT(texto_extraido, 500) AS preview
         FROM cmf_docs
         WHERE rut_empresa = $1
           AND texto_extraido ILIKE $2
         ORDER BY fecha DESC
-        LIMIT $3
+        LIMIT {int(limit)}
         """,
-        [rut, f"%{termo}%", limit],
+        [rut, f"%{termo}%"],
     )
     if not rows:
         return f"Nenhum documento com '{termo}' encontrado para RUT {rut}."
@@ -248,8 +247,7 @@ def buscar_transacoes(
     Relações comuns: D=Director, G=Gerente, AM=Accionista Mayoritario, C=Cónyuge
     """
     tipo_filter = "AND tipo_transacao = $4" if tipo else ""
-    params = [rut, desde, ate, limit] if not tipo else [rut, desde, ate, tipo, limit]
-    limit_param = "$5" if tipo else "$4"
+    params = [rut, desde, ate] if not tipo else [rut, desde, ate, tipo]
     rows = _sql(
         f"""
         SELECT fecha_transacao, tipo_transacao, nome_sujeto, rut_sujeto,
@@ -260,7 +258,7 @@ def buscar_transacoes(
           AND fecha_transacao BETWEEN $2 AND $3
           {tipo_filter}
         ORDER BY fecha_transacao DESC
-        LIMIT {limit_param}
+        LIMIT {int(limit)}
         """,
         params,
     )
