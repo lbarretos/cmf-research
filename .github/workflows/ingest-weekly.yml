@@ -27,3 +27,8 @@ jobs:
         run: python ingest_sanciones.py
         env:
           NEON_DATABASE_URL: ${{ secrets.DATABASE_URL }}
+
+      - name: Extrair monto_uf das resoluções CMF
+        run: python extract_sanciones_monto.py --limit 200
+        env:
+          NEON_DATABASE_URL: ${{ secrets.DATABASE_URL }}
