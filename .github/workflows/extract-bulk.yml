@@ -50,7 +50,8 @@ jobs:
         run: |
           ARGS=(python extract_docs.py --all
             --limit "${{ inputs.limit || '50' }}"
-            --desde "${{ inputs.desde || '2016-01-01' }}")
+            --desde "${{ inputs.desde || '2016-01-01' }}"
+            --retry-failed)
           TIPO="${{ inputs.tipo }}"
           [[ -n "$TIPO" ]] && ARGS+=(--tipo "$TIPO")
           "${ARGS[@]}"

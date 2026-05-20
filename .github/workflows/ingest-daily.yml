@@ -51,6 +51,6 @@ jobs:
           NEON_DATABASE_URL: ${{ secrets.DATABASE_URL }}
 
       - name: Extrair texto dos Hechos Esenciales
-        run: python extract_docs.py --all --tipo "Hecho Esencial" --limit 10
+        run: python extract_docs.py --all --tipo "Hecho Esencial" --limit 10 --retry-failed
         env:
           NEON_DATABASE_URL: ${{ secrets.DATABASE_URL }}

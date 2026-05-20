@@ -37,7 +37,7 @@ jobs:
       - name: Extrair texto das Actas
         run: |
           for tipo in "Acta Junta Ordinaria" "Acta Junta Extraordinaria"; do
-            python extract_docs.py --all --tipo "$tipo" --limit 5
+            python extract_docs.py --all --tipo "$tipo" --limit 5 --retry-failed
           done
         env:
           NEON_DATABASE_URL: ${{ secrets.DATABASE_URL }}

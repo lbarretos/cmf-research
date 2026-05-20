@@ -115,8 +115,11 @@ def fetch_and_extract(url: str) -> tuple[str, str]:
     return extract_text(r.content)
 
 
-def get_pending_docs(rut: str, desde: date, limit: int, tipo: str = "") -> list:
+def get_pending_docs(rut: str, desde: date, limit: int, tipo: str = "",
+                     retry_failed: bool = False) -> list:
     tipo_filter = "AND tipo = $3" if tipo else ""
+    # retry_failed=True: inclui docs com extracao_falhou=TRUE para nova tentativa
+    failed_filter = "" if retry_failed else "AND (extracao_falhou IS NULL OR extracao_falhou = FALSE)"
     params: list = [rut, str(desde)]
     if tipo:
         params.append(tipo)
@@ -129,7 +132,7 @@ def get_pending_docs(rut: str, desde: date, limit: int, tipo: str = "") -> list:
           AND fecha >= $2
           AND link_download IS NOT NULL
           AND texto_extraido IS NULL
-          AND (extracao_falhou IS NULL OR extracao_falhou = FALSE)
+          {failed_filter}
           {tipo_filter}
         ORDER BY fecha DESC
         LIMIT ${next_param}
@@ -156,9 +159,10 @@ def mark_failed(doc_id: str) -> None:
 
 
 def extract_for_rut(rut: str, ticker: str, desde: date, limit: int,
-                    tipo: str, dry_run: bool) -> tuple[int, int]:
+                    tipo: str, dry_run: bool,
+                    retry_failed: bool = False) -> tuple[int, int]:
     """Extrai documentos pendentes para um RUT. Retorna (ok, falhou)."""
-    docs = get_pending_docs(rut, desde, limit, tipo)
+    docs = get_pending_docs(rut, desde, limit, tipo, retry_failed)
     tipo_label = f" [{tipo}]" if tipo else ""
     print(f"\n→ {ticker} ({rut}){tipo_label}: {len(docs)} pendentes")
 
@@ -204,6 +208,8 @@ def main():
                              "(default: 'Hecho Esencial'; '' = todos os tipos)")
     parser.add_argument("--dry-run", action="store_true",
                         help="Mostra o que seria extraído sem salvar")
+    parser.add_argument("--retry-failed", action="store_true",
+                        help="Retentar documentos marcados com extracao_falhou=TRUE")
     args = parser.parse_args()
 
     if not _DB_URL:
@@ -219,7 +225,8 @@ def main():
         total_ok = total_falhou = 0
         for rut, info in watchlist.items():
             ok, falhou = extract_for_rut(
-                rut, info["ticker"], desde, args.limit, args.tipo, args.dry_run
+                rut, info["ticker"], desde, args.limit, args.tipo,
+                args.dry_run, args.retry_failed,
             )
             total_ok += ok
             total_falhou += falhou
@@ -227,7 +234,8 @@ def main():
     else:
         ticker = watchlist.get(args.rut, {}).get("ticker", args.rut)
         ok, falhou = extract_for_rut(
-            args.rut, ticker, desde, args.limit, args.tipo, args.dry_run
+            args.rut, ticker, desde, args.limit, args.tipo,
+            args.dry_run, args.retry_failed,
         )
         print(f"\nConcluído: {ok} OK, {falhou} falhas.")
 
