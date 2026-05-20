@@ -222,7 +222,7 @@ def buscar_sancoes(rut: str = "") -> str:
         return "Nenhuma sanção encontrada."
     lines = []
     for r in rows:
-        monto = f"CLP {r['monto_clp']:,}" if r.get("monto_clp") else "—"
+        monto = f"CLP {int(r['monto_clp']):,}" if r.get("monto_clp") else "—"
         entidade = r.get("entidade_sancionada", r.get("descripcion", ""))[:60]
         lines.append(f"[{r['fecha_sancion']}] {r['tipo_sancion']:20} {monto:15} {entidade}")
     return header + "\n" + "-" * 80 + "\n" + "\n".join(lines)
@@ -269,8 +269,8 @@ def buscar_transacoes(
     lines = []
     for r in rows:
         tipo_label = TIPO_LABEL.get(r["tipo_transacao"], r["tipo_transacao"])
-        acciones = f"{r['num_acciones']:,}" if r.get("num_acciones") else "—"
-        monto = f"CLP {r['monto_transacao']:,}" if r.get("monto_transacao") else "—"
+        acciones = f"{int(r['num_acciones']):,}" if r.get("num_acciones") else "—"
+        monto = f"CLP {int(r['monto_transacao']):,}" if r.get("monto_transacao") else "—"
         bolsa = "bolsa" if r.get("en_bolsa") else "fora da bolsa"
         lines.append(
             f"[{r['fecha_transacao']}] {tipo_label:6} {r['relacion']:4} "
