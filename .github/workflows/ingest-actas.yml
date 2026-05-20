@@ -23,6 +23,11 @@ jobs:
       - name: Install dependencies
         run: pip install -r ../../requirements.txt
 
+      - name: Sync watchlist → companies_cl
+        run: python ../seed_companies.py
+        env:
+          NEON_DATABASE_URL: ${{ secrets.DATABASE_URL }}
+
       - name: Ingest Actas de Juntas
         run: python ingest_actas.py
         env:
