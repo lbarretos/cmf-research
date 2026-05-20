@@ -36,7 +36,8 @@ jobs:
         run: sudo apt-get install -y tesseract-ocr tesseract-ocr-spa poppler-utils
 
       - name: Sync watchlist → companies_cl
-        run: python ../seed_companies.py
+        run: python scripts/seed_companies.py
+        working-directory: ${{ github.workspace }}
         env:
           NEON_DATABASE_URL: ${{ secrets.DATABASE_URL }}
 
