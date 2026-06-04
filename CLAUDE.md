@@ -44,11 +44,22 @@ python scripts/preflight/check_cmf_portal.py
 python scripts/ingest/ingest_hechos.py
 python scripts/ingest/ingest_sanciones.py
 python scripts/ingest/ingest_actas.py
+python scripts/ingest/ingest_art20.py
 
 # Extrair texto de PDFs pendentes para uma empresa
 python scripts/ingest/extract_docs.py --rut 89.862.200-2
 python scripts/ingest/extract_docs.py --rut 89.862.200-2 --desde 2026-01-01 --limit 20
 python scripts/ingest/extract_docs.py --rut 89.862.200-2 --dry-run   # prévia sem salvar
+python scripts/ingest/extract_docs.py --retry-failed                  # re-tenta extrações que falharam
+
+# Extrair valores de multa em UF dos PDFs de sanções
+python scripts/ingest/extract_sanciones_monto.py           # processa todas sem monto_uf
+python scripts/ingest/extract_sanciones_monto.py --limit 50  # processa até 50
+python scripts/ingest/extract_sanciones_monto.py --dry-run  # mostra sem salvar
+
+# Resetar extrações para re-tentar
+python scripts/reset_failed_extractions.py    # marca extracao_falhou como false
+python scripts/reset_empty_extractions.py     # limpa texto_extraido vazio para re-tentar
 ```
 
 ## MCP Server (consulta conversacional via Claude Code)
