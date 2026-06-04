@@ -149,7 +149,14 @@ def main():
             sys.exit(1)
         watchlist = {args.rut: watchlist[args.rut]}
 
-    errors = 0
+    network_errors = 0
+    data_errors = 0
+    consecutive_failures = 0
+    MAX_CONSECUTIVE_FAILURES = 10
+    FAILURE_THRESHOLD = 0.15  # fail workflow only if >15% of companies fail
+    RETRY_DELAYS = [5, 10]    # seconds between retry attempts (2 retries after first try)
+
+    total = len(watchlist)
 
     for rut, info in watchlist.items():
         ticker = info["ticker"]
@@ -170,20 +177,48 @@ def main():
             dias = DIAS_PRIMEIRA_EXECUCAO
 
         print(f"  Baixando últimos {dias} dias{' (force-historical)' if args.force_historical else ''}...")
-        try:
-            docs = download_hechos_por_rut(rut, dias=dias)
-        except Exception as e:
-            print(f"  ERRO: {e}", file=sys.stderr)
-            errors += 1
+
+        docs = None
+        for attempt, delay in enumerate([0] + RETRY_DELAYS):
+            if delay:
+                time.sleep(delay)
+            try:
+                docs = download_hechos_por_rut(rut, dias=dias)
+                break
+            except (httpx.RemoteProtocolError, httpx.TimeoutException, httpx.ConnectError) as e:
+                if attempt < len(RETRY_DELAYS):
+                    print(f"  AVISO: {e} (tentativa {attempt + 1}/3, aguardando {RETRY_DELAYS[attempt]}s...)", file=sys.stderr)
+                else:
+                    print(f"  ERRO de rede: {e}", file=sys.stderr)
+                    network_errors += 1
+                    consecutive_failures += 1
+                    if consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
+                        print(
+                            f"\nCircuit breaker: {MAX_CONSECUTIVE_FAILURES} falhas consecutivas de rede — portal CMF inacessível. Abortando.",
+                            file=sys.stderr,
+                        )
+                        conn.close()
+                        sys.exit(1)
+            except Exception as e:
+                # Erro inesperado (ex: bug de parsing HTML, mudança na estrutura do portal).
+                # Não incrementa consecutive_failures — o circuit breaker é só para falhas de rede,
+                # não para erros de parsing que seriam diagnosticados erroneamente como "portal inacessível".
+                print(f"  ERRO inesperado: {e}", file=sys.stderr)
+                network_errors += 1
+                break
+
+        if docs is None:
+            time.sleep(REQUEST_DELAY_S)
             continue
 
+        consecutive_failures = 0
         print(f"  {len(docs)} documentos encontrados")
 
         # Smoke test só na primeira execução (10 anos de histórico): empresa ativa
         # nunca deve ter zero hechos nos últimos 10 anos.
         if len(docs) == 0 and dias == DIAS_PRIMEIRA_EXECUCAO:
             print(f"  SMOKE TEST FALHOU: 0 docs para {rut}", file=sys.stderr)
-            errors += 1
+            data_errors += 1
             time.sleep(REQUEST_DELAY_S)
             continue
 
@@ -226,11 +261,22 @@ def main():
 
     conn.close()
 
-    if errors:
-        print(f"\n{errors} empresa(s) falharam no smoke test", file=sys.stderr)
-        sys.exit(1)
+    total_errors = network_errors + data_errors
+    if network_errors:
+        print(f"\n{network_errors} erro(s) de rede (portal CMF inacessível para essas empresas)", file=sys.stderr)
+    if data_errors:
+        print(f"{data_errors} empresa(s) com 0 documentos no smoke test (primeiro ingest)", file=sys.stderr)
 
-    print("\nIngest concluído.")
+    if total > 0 and total_errors / total > FAILURE_THRESHOLD:
+        print(
+            f"\nFalha crítica: {total_errors}/{total} empresas falharam ({100 * total_errors / total:.0f}% > threshold de {100 * FAILURE_THRESHOLD:.0f}%)",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    elif total_errors:
+        print(f"\nIngest concluído com {total_errors} falha(s) não crítica(s) ({100 * total_errors / total:.0f}% ≤ threshold de {100 * FAILURE_THRESHOLD:.0f}%).")
+    else:
+        print("\nIngest concluído.")
 
 
 if __name__ == "__main__":

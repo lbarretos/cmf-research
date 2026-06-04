@@ -5,17 +5,20 @@ Uso:
     python scripts/preflight/check_cmf_portal.py
 
 O que este script faz:
-    1. Testa se o portal CMF está acessível via httpx
-    2. Testa se a tabela de sanções retorna HTML utilizável
+    1. Testa o endpoint real de busca de entidades (consulta_busqueda.php)
+       com o RUT da SQM — o mesmo endpoint usado pelo ingest_hechos.py.
+    2. Testa se a tabela de sanções retorna HTML utilizável.
 
-Os endpoints de Hechos Esenciales estão implementados em ingest_hechos.py.
-Este script serve apenas para verificar conectividade básica ao portal.
+Retorna exit code 0 se tudo acessível, 1 se algum endpoint falhar.
+No GitHub Actions, use continue-on-error: true para não bloquear o ingest.
 """
 import sys
 import httpx
+from bs4 import BeautifulSoup
 
-CMF_PORTAL_URL = "https://www.cmfchile.cl/portal/principal/613/w3-propertyname-815.html"
-TEST_RUT = "93007000"  # SQM sem pontos nem dígito verificador
+SEARCH_URL = "https://www.cmfchile.cl/institucional/mercados/consulta_busqueda.php"
+SANCIONES_URL = "https://www.cmfchile.cl/institucional/sanciones/sanciones_mercados_entidad.php"
+TEST_RUT_SIN_DV = "93007000"  # SQM — empresa ativa e estável, sem DV
 
 HEADERS = {
     "User-Agent": (
@@ -27,25 +30,37 @@ HEADERS = {
 }
 
 
-def test_portal_access():
-    print(f"1. Testando acesso ao portal CMF: {CMF_PORTAL_URL}")
+def test_ingest_endpoint():
+    """Testa o endpoint real usado pelo ingest_hechos.py (consulta_busqueda.php)."""
+    print(f"1. Testando endpoint de ingest: {SEARCH_URL}?entidad_web=G&valor={TEST_RUT_SIN_DV}")
     try:
-        r = httpx.get(CMF_PORTAL_URL, headers=HEADERS, timeout=15, follow_redirects=True)
+        r = httpx.get(
+            SEARCH_URL,
+            params={"entidad_web": "G", "valor": TEST_RUT_SIN_DV},
+            headers=HEADERS,
+            timeout=15,
+            follow_redirects=True,
+        )
         print(f"   Status: {r.status_code}")
         if r.status_code == 200:
-            print(f"   HTML recebido: {len(r.text)} chars")
-            if "hecho" in r.text.lower() or "esencial" in r.text.lower():
-                print("   ✓ Conteúdo de Hechos Esenciales detectado no HTML")
+            soup = BeautifulSoup(r.text, "html.parser")
+            link = soup.find("a", href=lambda h: h and "entidad.php" in h)
+            if link:
+                print(f"   ✓ Entidade encontrada: {link.get_text(strip=True)[:80]}")
+                return True
             else:
-                print("   ⚠ Hechos Esenciales não encontrado no HTML — provavelmente carregado via AJAX")
-                print("     → Próximo passo: inspecionar Network tab no Chrome com DevTools")
+                print("   ✗ Endpoint respondeu mas entidade SQM não encontrada no HTML")
+                return False
         elif r.status_code == 403:
             print("   ✗ 403 Forbidden — portal bloqueou o acesso automatizado")
         else:
             print(f"   ✗ Resposta inesperada: {r.status_code}")
-        return r.status_code == 200
+        return False
     except httpx.ConnectError as e:
         print(f"   ✗ Conexão recusada: {e}")
+        return False
+    except httpx.TimeoutException:
+        print("   ✗ Timeout (15s) — portal inacessível ou muito lento")
         return False
     except Exception as e:
         print(f"   ✗ Erro: {e}")
@@ -53,13 +68,11 @@ def test_portal_access():
 
 
 def test_sanciones_access():
-    url = "https://www.cmfchile.cl/institucional/sanciones/sanciones_mercados_entidad.php"
-    print(f"\n2. Testando acesso à tabela de sanções: {url}")
+    print(f"\n2. Testando acesso à tabela de sanções: {SANCIONES_URL}")
     try:
-        r = httpx.get(url, headers=HEADERS, timeout=15, follow_redirects=True)
+        r = httpx.get(SANCIONES_URL, headers=HEADERS, timeout=15, follow_redirects=True)
         print(f"   Status: {r.status_code}")
         if r.status_code == 200:
-            from bs4 import BeautifulSoup
             soup = BeautifulSoup(r.text, "html.parser")
             tables = soup.find_all("table")
             print(f"   Tabelas HTML encontradas: {len(tables)}")
@@ -69,7 +82,7 @@ def test_sanciones_access():
                 if rows:
                     cols = [td.get_text(strip=True) for td in rows[0].find_all(["th", "td"])]
                     print(f"   Colunas: {cols}")
-                    print("   ✓ Tabela de sanções acessível via HTML estático — httpx funciona!")
+                    print("   ✓ Tabela de sanções acessível")
             else:
                 print("   ⚠ Sem tabela HTML detectada — pode ser AJAX")
         return r.status_code == 200
@@ -82,16 +95,19 @@ if __name__ == "__main__":
     print("=" * 60)
     print("CMF Chile — Pre-flight Check")
     print("=" * 60)
-    portal_ok = test_portal_access()
+    ingest_ok = test_ingest_endpoint()
     sanciones_ok = test_sanciones_access()
 
     print()
+    if ingest_ok:
+        print("✓ Endpoint de ingest (consulta_busqueda.php): acessível.")
+    else:
+        print("✗ Endpoint de ingest inacessível — ingest_hechos.py provavelmente falhará.")
     if sanciones_ok:
         print("✓ Sanções: acessíveis.")
-    if portal_ok:
-        print("✓ Portal CMF: acessível.")
     else:
-        print("✗ Portal principal: inacessível via httpx.")
+        print("✗ Sanções inacessíveis.")
     print()
-    print("Se tudo OK, rode: python scripts/ingest/ingest_hechos.py")
-    print()
+
+    if not ingest_ok:
+        sys.exit(1)
