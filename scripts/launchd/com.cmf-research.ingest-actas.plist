@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.cmf-research.ingest-actas</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>__PYTHON__</string>
+        <string>__REPO__/scripts/ingest/ingest_actas.py</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>__REPO__</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>SQLITE_PATH</key>
+        <string>__SQLITE_PATH__</string>
+    </dict>
+
+    <!-- dia 1 de cada mês 09:15 -->
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Day</key><integer>1</integer>
+        <key>Hour</key><integer>9</integer>
+        <key>Minute</key><integer>15</integer>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>__REPO__/logs/ingest-actas.log</string>
+    <key>StandardErrorPath</key>
+    <string>__REPO__/logs/ingest-actas.log</string>
+
+    <key>RunAtLoad</key>
+    <false/>
+</dict>
+</plist>

@@ -30,14 +30,7 @@ import pdfplumber
 from bs4 import BeautifulSoup
 
 sys.path.insert(0, str(Path(__file__).parent))
-
-# Tenta usar psycopg2 (Actions/Linux). Se falhar, usa Neon HTTP API (Windows local).
-_USE_HTTP = False
-try:
-    from utils import get_db as _get_db, upsert as _upsert, make_id
-    import psycopg2
-except Exception:
-    _USE_HTTP = True
+from utils import get_db, make_id
 
 env_path = Path(__file__).parents[2] / ".env"
 if env_path.exists():
@@ -46,9 +39,6 @@ if env_path.exists():
         if line and not line.startswith("#") and "=" in line:
             k, _, v = line.partition("=")
             os.environ.setdefault(k.strip(), v.strip())
-
-_DB_URL = os.environ.get("NEON_DATABASE_URL", "")
-_HTTP_URL = f"https://{urlparse(_DB_URL).hostname}/sql" if _DB_URL else ""
 
 CMF_BASE   = "https://www.cmfchile.cl"
 ENTITY_URL = CMF_BASE + "/institucional/mercados/entidad.php"
@@ -65,40 +55,31 @@ DELAY    = 1.2
 JUNTAS   = [("78", "O", "Acta Junta Ordinaria"), ("79", "E", "Acta Junta Extraordinaria")]
 
 
-def make_id(*parts) -> str:
-    raw = "||".join(str(p) for p in parts)
-    return hashlib.md5(raw.encode()).hexdigest()[:16]
-
-
 # ── DB helpers ────────────────────────────────────────────────────────────────
 
-def _sql_http(query, params=None):
-    resp = httpx.post(
-        _HTTP_URL,
-        json={"query": query, "params": params or []},
-        headers={"Neon-Connection-String": _DB_URL, "Content-Type": "application/json"},
-        timeout=20,
-    )
-    resp.raise_for_status()
-    return resp.json().get("rows", [])
+_conn = None
+
+def _get_conn():
+    global _conn
+    if _conn is None:
+        _conn = get_db()
+    return _conn
 
 
 def sql_exec(query, params=None):
-    """Executa SQL — usa psycopg2 se disponível, senão Neon HTTP API."""
-    if _USE_HTTP:
-        return _sql_http(query, params)
-    conn = _get_db()
-    with conn.cursor() as cur:
-        cur.execute(query.replace("$1", "%s").replace("$2", "%s")
-                        .replace("$3", "%s").replace("$4", "%s")
-                        .replace("$5", "%s").replace("$6", "%s")
-                        .replace("$7", "%s"), params or [])
-        try:
-            rows = cur.fetchall()
-        except Exception:
-            rows = []
+    """Executa SQL SQLite. Usa ? como placeholder."""
+    conn = _get_conn()
+    # Convert $N placeholders to ? for callers that still use $N
+    import re as _re
+    q = _re.sub(r"\$\d+", "?", query)
+    cur = conn.cursor()
+    cur.execute(q, params or [])
+    try:
+        rows = cur.fetchall()
+    except Exception:
+        rows = []
     conn.commit()
-    conn.close()
+    cur.close()
     return rows
 
 
@@ -131,8 +112,8 @@ def step_upsert_company(rut, ticker, nome, setor):
     sql_exec(
         "INSERT INTO companies_cl (rut, ticker, nome_cmf, setor, status) "
         "VALUES ($1,$2,$3,$4,'ATIVO') "
-        "ON CONFLICT (rut) DO UPDATE SET ticker=EXCLUDED.ticker, "
-        "nome_cmf=EXCLUDED.nome_cmf, setor=EXCLUDED.setor, status=EXCLUDED.status",
+        "ON CONFLICT (rut) DO UPDATE SET ticker=excluded.ticker, "
+        "nome_cmf=excluded.nome_cmf, setor=excluded.setor, status=excluded.status",
         [rut, ticker, nome, setor],
     )
     print(f"[1/4] companies_cl: {ticker} ({rut}) upsertada")
@@ -182,13 +163,13 @@ def step_ingest_hechos(rut, ticker, params):
         sql_exec(
             "INSERT INTO cmf_docs (id,rut_empresa,ticker,fecha,tipo,descripcion,link_download) "
             "VALUES ($1,$2,$3,$4,$5,$6,$7) "
-            "ON CONFLICT (id) DO UPDATE SET descripcion=EXCLUDED.descripcion, "
-            "link_download=EXCLUDED.link_download",
+            "ON CONFLICT (id) DO UPDATE SET descripcion=excluded.descripcion, "
+            "link_download=excluded.link_download",
             [h["id"], rut, ticker, h["fecha"], "Hecho Esencial", h["materia"], h["link"]],
         )
     sql_exec(
         "INSERT INTO cmf_ingest_state (rut_empresa,ultima_data) VALUES ($1,$2) "
-        "ON CONFLICT (rut_empresa) DO UPDATE SET ultima_data=EXCLUDED.ultima_data",
+        "ON CONFLICT (rut_empresa) DO UPDATE SET ultima_data=excluded.ultima_data",
         [rut, str(date.today())],
     )
     return len(rows)
@@ -220,8 +201,8 @@ def step_ingest_actas(rut, ticker, params):
         sql_exec(
             "INSERT INTO cmf_docs (id,rut_empresa,ticker,fecha,tipo,descripcion,link_download) "
             "VALUES ($1,$2,$3,$4,$5,$6,$7) "
-            "ON CONFLICT (id) DO UPDATE SET descripcion=EXCLUDED.descripcion, "
-            "link_download=EXCLUDED.link_download",
+            "ON CONFLICT (id) DO UPDATE SET descripcion=excluded.descripcion, "
+            "link_download=excluded.link_download",
             [doc_id, rut, ticker, str(fecha), tipo_label, text, link_url],
         )
         print(f"[3/4] {tipo_label}: {fecha} (id={doc_id})")
@@ -252,7 +233,7 @@ def step_extract_ata(rut, link_url):
     if rows:
         doc_id = rows[0]["id"] if isinstance(rows[0], dict) else rows[0][0]
         sql_exec(
-            "UPDATE cmf_docs SET texto_extraido=$1, extracao_falhou=FALSE WHERE id=$2",
+            "UPDATE cmf_docs SET texto_extraido=$1, extracao_falhou=0 WHERE id=$2",
             [texto, doc_id],
         )
         print(f"       Texto salvo (id={doc_id})")
@@ -275,7 +256,7 @@ def main():
     ticker = args.ticker
 
     print(f"\nBootstrapping {ticker} ({rut})...")
-    print(f"Modo: {'HTTP API' if _USE_HTTP else 'psycopg2'}\n")
+    print(f"Modo: SQLite\n")
 
     # 1. Company
     step_upsert_company(rut, ticker, args.nome, args.setor)

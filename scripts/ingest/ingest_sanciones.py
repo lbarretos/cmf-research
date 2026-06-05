@@ -39,10 +39,11 @@ def _load_aliases(conn) -> Dict[str, List[str]]:
     """Carrega aliases da tabela company_aliases (rut_holding → [alias, ...])."""
     aliases: Dict[str, List[str]] = {}
     try:
-        with conn.cursor() as cur:
-            cur.execute("SELECT rut_holding, alias FROM company_aliases")
-            for rut, alias in cur.fetchall():
-                aliases.setdefault(rut, []).append(alias.lower())
+        cur = conn.cursor()
+        cur.execute("SELECT rut_holding, alias FROM company_aliases")
+        for rut, alias in cur.fetchall():
+            aliases.setdefault(rut, []).append(alias.lower())
+        cur.close()
     except Exception:
         pass  # tabela pode não existir ainda
     return aliases
@@ -131,8 +132,8 @@ def process(raw: list[dict], termos: Dict) -> list[dict]:
             "entidade_sancionada": materia,
             "rut_sancionado": None,
             "rut_empresa_watchlist": rut_wl,
-            "es_watchlist": rut_wl is not None,
-            "fecha_sancion": item["fecha"],
+            "es_watchlist": 1 if rut_wl is not None else 0,
+            "fecha_sancion": item["fecha"].isoformat() if hasattr(item["fecha"], "isoformat") else item["fecha"],
             "tipo_sancion": _parse_tipo(materia),
             "monto_clp": None,
             "descripcion": materia,

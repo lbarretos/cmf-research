@@ -23,7 +23,7 @@ CMF_BASE = "https://www.cmfchile.cl"
 SEARCH_URL = CMF_BASE + "/institucional/mercados/consulta_busqueda.php"
 ENTITY_URL = CMF_BASE + "/institucional/mercados/entidad.php"
 REQUEST_DELAY_S = 1.5
-DIAS_PRIMEIRA_EXECUCAO = 3650  # 10 anos
+DIAS_PRIMEIRA_EXECUCAO = 5475  # 15 anos
 
 HEADERS = {
     "User-Agent": (
@@ -162,17 +162,19 @@ def main():
         ticker = info["ticker"]
         print(f"\n→ {ticker} ({rut})")
 
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT ultima_data FROM cmf_ingest_state WHERE rut_empresa = %s",
-                (rut,),
-            )
-            row = cur.fetchone()
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT ultima_data FROM cmf_ingest_state WHERE rut_empresa = ?",
+            (rut,),
+        )
+        row = cur.fetchone()
+        cur.close()
 
         if args.force_historical:
             dias = DIAS_PRIMEIRA_EXECUCAO
         elif row and row[0]:
-            dias = (date.today() - row[0]).days + 10
+            ultima = date.fromisoformat(row[0]) if isinstance(row[0], str) else row[0]
+            dias = (date.today() - ultima).days + 10
         else:
             dias = DIAS_PRIMEIRA_EXECUCAO
 
@@ -227,7 +229,7 @@ def main():
                 "id": make_id(rut, str(doc["fecha"]), doc["tipo"], doc["descripcion"][:200]),
                 "rut_empresa": rut,
                 "ticker": ticker,
-                "fecha": doc["fecha"],
+                "fecha": doc["fecha"].isoformat() if hasattr(doc["fecha"], "isoformat") else doc["fecha"],
                 "tipo": doc["tipo"],
                 "descripcion": doc["descripcion"],
                 "link_download": doc["link_download"],
@@ -237,24 +239,22 @@ def main():
 
         if rows:
             upsert(conn, "cmf_docs", rows, conflict_col="id")
-            with conn.cursor() as cur:
-                cur.execute(
-                    """INSERT INTO cmf_ingest_state (rut_empresa, ultima_data)
-                       VALUES (%s, %s)
-                       ON CONFLICT (rut_empresa) DO UPDATE SET ultima_data = EXCLUDED.ultima_data""",
-                    (rut, date.today()),
-                )
+            conn.execute(
+                """INSERT INTO cmf_ingest_state (rut_empresa, ultima_data)
+                   VALUES (?, ?)
+                   ON CONFLICT (rut_empresa) DO UPDATE SET ultima_data = excluded.ultima_data""",
+                (rut, date.today().isoformat()),
+            )
             conn.commit()
         elif row:
             # Execução incremental sem novos docs: atualizar data para evitar
             # re-consultar o mesmo janela na próxima execução.
-            with conn.cursor() as cur:
-                cur.execute(
-                    """INSERT INTO cmf_ingest_state (rut_empresa, ultima_data)
-                       VALUES (%s, %s)
-                       ON CONFLICT (rut_empresa) DO UPDATE SET ultima_data = EXCLUDED.ultima_data""",
-                    (rut, date.today()),
-                )
+            conn.execute(
+                """INSERT INTO cmf_ingest_state (rut_empresa, ultima_data)
+                   VALUES (?, ?)
+                   ON CONFLICT (rut_empresa) DO UPDATE SET ultima_data = excluded.ultima_data""",
+                (rut, date.today().isoformat()),
+            )
             conn.commit()
 
         time.sleep(REQUEST_DELAY_S)
