@@ -139,19 +139,20 @@ def scrape_sanciones_with_links(client: httpx.Client) -> list[dict]:
 
 def get_ids_sem_monto(conn) -> set[str]:
     """Retorna IDs de sanções sem monto_uf preenchido."""
-    with conn.cursor() as cur:
-        cur.execute(
-            "SELECT id FROM cmf_sanciones WHERE monto_uf IS NULL AND link_download IS NOT NULL"
-        )
-        return {r[0] for r in cur.fetchall()}
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT id FROM cmf_sanciones WHERE monto_uf IS NULL AND link_download IS NOT NULL"
+    )
+    ids = {r[0] for r in cur.fetchall()}
+    cur.close()
+    return ids
 
 
 def update_monto(conn, doc_id: str, monto_uf: float) -> None:
-    with conn.cursor() as cur:
-        cur.execute(
-            "UPDATE cmf_sanciones SET monto_uf = %s WHERE id = %s",
-            (monto_uf, doc_id),
-        )
+    conn.execute(
+        "UPDATE cmf_sanciones SET monto_uf = ? WHERE id = ?",
+        (monto_uf, doc_id),
+    )
 
 
 def main():

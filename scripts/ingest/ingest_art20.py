@@ -170,15 +170,17 @@ def main():
         ticker = info["ticker"]
         print(f"\n→ {ticker} ({rut})")
 
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT ultima_data_art20 FROM cmf_ingest_state WHERE rut_empresa = %s",
-                (rut,),
-            )
-            row = cur.fetchone()
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT ultima_data_art20 FROM cmf_ingest_state WHERE rut_empresa = ?",
+            (rut,),
+        )
+        row = cur.fetchone()
+        cur.close()
 
         if row and row[0]:
-            dias = (date.today() - row[0]).days + 10
+            ultima = date.fromisoformat(row[0]) if isinstance(row[0], str) else row[0]
+            dias = (date.today() - ultima).days + 10
         else:
             dias = DIAS_PRIMEIRA_EXECUCAO
 
@@ -193,34 +195,38 @@ def main():
         print(f"  {len(transacoes)} transação(ões) encontrada(s)")
 
         if transacoes:
-            rows = [
-                {
-                    "id": make_id(
-                        rut,
-                        str(t["fecha_transacao"]),
-                        t["rut_sujeto"],
-                        t["tipo_transacao"],
-                        t["nemotecnico"],
-                        str(t["num_acciones"]),
-                        str(t["precio_unitario"]),
-                    ),
-                    "rut_empresa": rut,
-                    "ticker": ticker,
-                    **t,
-                }
-                for t in transacoes
-            ]
+            rows = []
+            for t in transacoes:
+                row_id = make_id(
+                    rut,
+                    str(t["fecha_transacao"]),
+                    t["rut_sujeto"],
+                    t["tipo_transacao"],
+                    t["nemotecnico"],
+                    str(t["num_acciones"]),
+                    str(t["precio_unitario"]),
+                )
+                row = {"id": row_id, "rut_empresa": rut, "ticker": ticker}
+                for k, v in t.items():
+                    if isinstance(v, bool):
+                        row[k] = 1 if v else 0
+                    elif hasattr(v, "isoformat"):
+                        row[k] = v.isoformat()
+                    elif hasattr(v, "__float__"):  # Decimal
+                        row[k] = float(v)
+                    else:
+                        row[k] = v
+                rows.append(row)
             upsert(conn, "cmf_art20", rows, conflict_col="id")
             total_inseridos += len(rows)
 
-        with conn.cursor() as cur:
-            cur.execute(
-                """INSERT INTO cmf_ingest_state (rut_empresa, ultima_data_art20)
-                   VALUES (%s, %s)
-                   ON CONFLICT (rut_empresa) DO UPDATE
-                     SET ultima_data_art20 = EXCLUDED.ultima_data_art20""",
-                (rut, date.today()),
-            )
+        conn.execute(
+            """INSERT INTO cmf_ingest_state (rut_empresa, ultima_data_art20)
+               VALUES (?, ?)
+               ON CONFLICT (rut_empresa) DO UPDATE
+                 SET ultima_data_art20 = excluded.ultima_data_art20""",
+            (rut, date.today().isoformat()),
+        )
         conn.commit()
 
         time.sleep(REQUEST_DELAY_S)

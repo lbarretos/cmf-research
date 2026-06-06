@@ -14,12 +14,10 @@ Baixa os PDFs via link_download e salva resultado em cmf_docs.texto_extraido.
 """
 import argparse
 import io
-import os
 import sys
 import time
 from datetime import date
 from pathlib import Path
-from urllib.parse import urlparse
 
 import httpx
 import pdfplumber
@@ -28,21 +26,7 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).parents[2] / ".env")
 
 sys.path.insert(0, str(Path(__file__).parent))
-
-_DB_URL = os.environ.get("NEON_DATABASE_URL", "")
-_HTTP_URL = f"https://{urlparse(_DB_URL).hostname}/sql" if _DB_URL else ""
-
-
-def _sql(query: str, params: list | None = None) -> list:
-    """Executa SQL via Neon HTTP API (porta 443 — funciona no Windows)."""
-    resp = httpx.post(
-        _HTTP_URL,
-        json={"query": query, "params": params or []},
-        headers={"Neon-Connection-String": _DB_URL, "Content-Type": "application/json"},
-        timeout=30,
-    )
-    resp.raise_for_status()
-    return resp.json().get("rows", [])
+from utils import get_db
 
 # OCR — opcional. Se não instalados, OCR é desabilitado graciosamente.
 try:
@@ -115,54 +99,56 @@ def fetch_and_extract(url: str) -> tuple[str, str]:
     return extract_text(r.content)
 
 
-def get_pending_docs(rut: str, desde: date, limit: int, tipo: str = "",
+def get_pending_docs(conn, rut: str, desde: date, limit: int, tipo: str = "",
                      retry_failed: bool = False) -> list:
-    tipo_filter = "AND tipo = $3" if tipo else ""
-    # retry_failed=True: inclui docs com extracao_falhou=TRUE para nova tentativa
-    failed_filter = "" if retry_failed else "AND (extracao_falhou IS NULL OR extracao_falhou = FALSE)"
+    tipo_filter = "AND tipo = ?" if tipo else ""
+    failed_filter = "" if retry_failed else "AND (extracao_falhou IS NULL OR extracao_falhou = 0)"
     params: list = [rut, str(desde)]
     if tipo:
         params.append(tipo)
     params.append(limit)
-    next_param = len(params)
     query = f"""
-        SELECT id, fecha::text AS fecha, tipo, descripcion, link_download
+        SELECT id, fecha, tipo, descripcion, link_download
         FROM cmf_docs
-        WHERE rut_empresa = $1
-          AND fecha >= $2
+        WHERE rut_empresa = ?
+          AND fecha >= ?
           AND link_download IS NOT NULL
           AND texto_extraido IS NULL
           {failed_filter}
           {tipo_filter}
         ORDER BY fecha DESC
-        LIMIT ${next_param}
+        LIMIT ?
     """
-    rows = _sql(query, params)
-    return [(r["id"], r["fecha"], r["tipo"], r["descripcion"], r["link_download"])
-            for r in rows]
+    cur = conn.cursor()
+    cur.execute(query, params)
+    rows = cur.fetchall()
+    cur.close()
+    return [(r[0], r[1], r[2], r[3], r[4]) for r in rows]
 
 
-def mark_extracted(doc_id: str, texto: str, metodo: str) -> None:
-    _sql(
+def mark_extracted(conn, doc_id: str, texto: str, metodo: str) -> None:
+    conn.execute(
         """UPDATE cmf_docs
-           SET texto_extraido = $1, extracao_falhou = FALSE, metodo_extracao = $2
-           WHERE id = $3""",
-        [texto, metodo, doc_id],
+           SET texto_extraido = ?, extracao_falhou = 0, metodo_extracao = ?
+           WHERE id = ?""",
+        (texto, metodo, doc_id),
     )
+    conn.commit()
 
 
-def mark_failed(doc_id: str) -> None:
-    _sql(
-        "UPDATE cmf_docs SET extracao_falhou = TRUE WHERE id = $1",
-        [doc_id],
+def mark_failed(conn, doc_id: str) -> None:
+    conn.execute(
+        "UPDATE cmf_docs SET extracao_falhou = 1 WHERE id = ?",
+        (doc_id,),
     )
+    conn.commit()
 
 
-def extract_for_rut(rut: str, ticker: str, desde: date, limit: int,
+def extract_for_rut(conn, rut: str, ticker: str, desde: date, limit: int,
                     tipo: str, dry_run: bool,
                     retry_failed: bool = False) -> tuple[int, int]:
     """Extrai documentos pendentes para um RUT. Retorna (ok, falhou)."""
-    docs = get_pending_docs(rut, desde, limit, tipo, retry_failed)
+    docs = get_pending_docs(conn, rut, desde, limit, tipo, retry_failed)
     tipo_label = f" [{tipo}]" if tipo else ""
     print(f"\n→ {ticker} ({rut}){tipo_label}: {len(docs)} pendentes")
 
@@ -176,15 +162,15 @@ def extract_for_rut(rut: str, ticker: str, desde: date, limit: int,
             texto, metodo = fetch_and_extract(link)
             if metodo == "":
                 print(f"  FALHOU — sem texto (pdfplumber + OCR sem resultado)", file=sys.stderr)
-                mark_failed(doc_id)
+                mark_failed(conn, doc_id)
                 falhou += 1
             else:
                 print(f"  OK [{metodo}] — {len(texto):,} chars")
-                mark_extracted(doc_id, texto, metodo)
+                mark_extracted(conn, doc_id, texto, metodo)
                 ok += 1
         except Exception as e:
             print(f"  ERRO: {e}", file=sys.stderr)
-            mark_failed(doc_id)
+            mark_failed(conn, doc_id)
             falhou += 1
         time.sleep(REQUEST_DELAY_S)
 
@@ -212,20 +198,17 @@ def main():
                         help="Retentar documentos marcados com extracao_falhou=TRUE")
     args = parser.parse_args()
 
-    if not _DB_URL:
-        print("ERRO: NEON_DATABASE_URL não configurado.", file=sys.stderr)
-        sys.exit(1)
-
     desde = date.fromisoformat(args.desde)
 
     from utils import load_watchlist
     watchlist = load_watchlist()
+    conn = get_db()
 
     if args.all_companies:
         total_ok = total_falhou = 0
         for rut, info in watchlist.items():
             ok, falhou = extract_for_rut(
-                rut, info["ticker"], desde, args.limit, args.tipo,
+                conn, rut, info["ticker"], desde, args.limit, args.tipo,
                 args.dry_run, args.retry_failed,
             )
             total_ok += ok
@@ -234,10 +217,12 @@ def main():
     else:
         ticker = watchlist.get(args.rut, {}).get("ticker", args.rut)
         ok, falhou = extract_for_rut(
-            args.rut, ticker, desde, args.limit, args.tipo,
+            conn, args.rut, ticker, desde, args.limit, args.tipo,
             args.dry_run, args.retry_failed,
         )
         print(f"\nConcluído: {ok} OK, {falhou} falhas.")
+
+    conn.close()
 
 
 if __name__ == "__main__":

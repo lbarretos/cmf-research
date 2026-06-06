@@ -1,5 +1,5 @@
 """
-Reseta documentos com extracao_falhou=TRUE (e texto_extraido=NULL) de volta para FALSE,
+Reseta documentos com extracao_falhou=1 (e texto_extraido=NULL) de volta para 0,
 permitindo re-processamento com OCR disponível.
 
 Uso:
@@ -7,73 +7,56 @@ Uso:
   python scripts/reset_failed_extractions.py
 """
 import argparse
-import os
 import sys
 from pathlib import Path
-from urllib.parse import urlparse
 
-import httpx
-from dotenv import load_dotenv
-
-load_dotenv(Path(__file__).parents[1] / ".env")
-
-_DB_URL = os.environ.get("NEON_DATABASE_URL", "")
-_HTTP_URL = f"https://{urlparse(_DB_URL).hostname}/sql" if _DB_URL else ""
-
-
-def _sql(query: str, params: list | None = None) -> list:
-    resp = httpx.post(
-        _HTTP_URL,
-        json={"query": query, "params": params or []},
-        headers={"Neon-Connection-String": _DB_URL, "Content-Type": "application/json"},
-        timeout=30,
-    )
-    resp.raise_for_status()
-    return resp.json().get("rows", [])
+sys.path.insert(0, str(Path(__file__).resolve().parent / "ingest"))
+from utils import get_db
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Reseta extracao_falhou=TRUE para FALSE (docs sem texto), habilitando re-extração com OCR."
+        description="Reseta extracao_falhou=1 para 0 (docs sem texto), habilitando re-extração com OCR."
     )
     parser.add_argument("--dry-run", action="store_true",
                         help="Mostra o que seria resetado sem executar o UPDATE")
     args = parser.parse_args()
 
-    if not _DB_URL:
-        print("ERRO: NEON_DATABASE_URL não configurado.", file=sys.stderr)
-        sys.exit(1)
+    conn = get_db()
 
-    rows = _sql("SELECT COUNT(*) AS n FROM cmf_docs WHERE extracao_falhou = TRUE AND texto_extraido IS NULL")
-    total = int(rows[0]["n"])
+    total = conn.execute(
+        "SELECT COUNT(*) FROM cmf_docs WHERE extracao_falhou = 1 AND texto_extraido IS NULL"
+    ).fetchone()[0]
 
-    amostra = _sql("""
-        SELECT ticker, fecha::date AS fecha, LEFT(descripcion, 60) AS desc
+    amostra = conn.execute("""
+        SELECT ticker, fecha, substr(descripcion, 1, 60) AS desc
         FROM cmf_docs
-        WHERE extracao_falhou = TRUE AND texto_extraido IS NULL
+        WHERE extracao_falhou = 1 AND texto_extraido IS NULL
         ORDER BY fecha DESC
         LIMIT 10
-    """)
+    """).fetchall()
 
-    print(f"Documentos com extracao_falhou=TRUE sem texto: {total:,}")
+    print(f"Documentos com extracao_falhou=1 sem texto: {total:,}")
     if total == 0:
         print("Nada a resetar.")
+        conn.close()
         return
 
     print("\nAmostra (10 mais recentes):")
     for row in amostra:
-        print(f"  {row['ticker']:15} {row['fecha']}  {row['desc']}")
+        print(f"  {row[0]:15} {row[1]}  {row[2]}")
 
     if args.dry_run:
         print(f"\n[dry-run] {total:,} docs seriam resetados. Nenhuma alteração feita.")
+        conn.close()
         return
 
     print(f"\nResetando {total:,} documentos...")
-    _sql("""
-        UPDATE cmf_docs
-        SET extracao_falhou = FALSE
-        WHERE extracao_falhou = TRUE AND texto_extraido IS NULL
-    """)
+    conn.execute(
+        "UPDATE cmf_docs SET extracao_falhou = 0 WHERE extracao_falhou = 1 AND texto_extraido IS NULL"
+    )
+    conn.commit()
+    conn.close()
     print(f"OK — {total:,} documentos resetados.")
     print("Próximo passo: rodar extract_docs.py --all para re-extrair com OCR.")
 

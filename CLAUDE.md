@@ -5,34 +5,44 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 # CMF Research Database
 
 Base de dados de documentos e eventos de empresas abertas chilenas (CMF/Bolsa de Santiago).
-Projeto irmão do cvm-research (Brasil). Backend: Neon PostgreSQL (10 GB free).
+Projeto irmão do cvm-research (Brasil). Backend: **SQLite local** (`./data/cmf_research.db`), sem limite de storage.
 
-## Quickstart (setup em máquina nova)
+## Quickstart (setup em máquina nova — ~10 min)
 
 ```bash
-# 1. Configurar credenciais
-cp .env.example .env
-# Edite .env e preencha NEON_DATABASE_URL com a URL do banco Neon
-
-# 2. Instalar dependências
-pip install -r requirements.txt
-
-# 3. Criar tabelas no banco
-python scripts/run_migrations.py
-
-# 4. Popular watchlist no banco
-python scripts/seed_companies.py
-
-# 5. Ingest inicial de Hechos Esenciales (~10 anos por empresa)
-python scripts/ingest/ingest_hechos.py
-
-# 6. Ingest de Sanções
-python scripts/ingest/ingest_sanciones.py
+# Setup completo (instala deps, cria banco, seeds, launchd, MCP config)
+./setup.sh
 ```
 
-Após o setup, os scripts rodam automaticamente via GitHub Actions
-(diário para hechos, semanal para sanciones). Configure o Secret
-`NEON_DATABASE_URL` em Settings → Secrets no repositório GitHub.
+Ou passo a passo:
+```bash
+# 1. Instalar dependências
+pip install -r requirements.txt
+
+# 2. Criar tabelas no banco SQLite
+python scripts/run_migrations.py
+
+# 3. Popular watchlist no banco
+python scripts/seed_companies.py
+
+# 4. (Opcional) Migrar dados existentes do Neon
+#    Requer NEON_DATABASE_URL no .env
+python scripts/migrate_neon_to_sqlite.py
+
+# 5. Ingest inicial (~2-3h, rode em background)
+python scripts/ingest/ingest_hechos.py &       # 15 anos de Hechos
+python scripts/ingest/ingest_art20.py &        # Art. 20 Insider Trading
+python scripts/ingest/ingest_sanciones.py &    # Sanções CMF
+python scripts/ingest/ingest_actas.py          # Actas de Juntas
+python scripts/ingest/ingest_financials.py     # Dados financeiros IFRS
+```
+
+Após o setup, os ingests rodam automaticamente via **launchd** (macOS):
+- seg–sex 09:00: hechos
+- seg–sex 09:05: art20
+- seg 09:10: sanciones
+- dia 1 do mês 09:15: actas
+- trimestral 10:00: financials
 
 ## Comandos comuns
 
@@ -40,11 +50,12 @@ Após o setup, os scripts rodam automaticamente via GitHub Actions
 # Verificar acessibilidade do portal CMF antes de rodar ingests
 python scripts/preflight/check_cmf_portal.py
 
-# Rodar ingest manualmente (qualquer script funciona localmente)
+# Rodar ingest manualmente
 python scripts/ingest/ingest_hechos.py
 python scripts/ingest/ingest_sanciones.py
 python scripts/ingest/ingest_actas.py
 python scripts/ingest/ingest_art20.py
+python scripts/ingest/ingest_financials.py
 
 # Extrair texto de PDFs pendentes para uma empresa
 python scripts/ingest/extract_docs.py --rut 89.862.200-2
@@ -58,8 +69,17 @@ python scripts/ingest/extract_sanciones_monto.py --limit 50  # processa até 50
 python scripts/ingest/extract_sanciones_monto.py --dry-run  # mostra sem salvar
 
 # Resetar extrações para re-tentar
-python scripts/reset_failed_extractions.py    # marca extracao_falhou como false
+python scripts/reset_failed_extractions.py    # marca extracao_falhou como 0
 python scripts/reset_empty_extractions.py     # limpa texto_extraido vazio para re-tentar
+
+# Migrar Neon → SQLite (preserva texto_extraido)
+python scripts/migrate_neon_to_sqlite.py --dry-run  # prévia
+python scripts/migrate_neon_to_sqlite.py            # executa
+
+# Gerenciar launchd jobs
+python scripts/setup_launchd.py             # instala
+python scripts/setup_launchd.py --status    # estado atual
+python scripts/setup_launchd.py --uninstall # remove
 ```
 
 ## MCP Server (consulta conversacional via Claude Code)
@@ -68,13 +88,17 @@ python scripts/reset_empty_extractions.py     # limpa texto_extraido vazio para 
 pip install -r scripts/mcp/requirements.txt
 ```
 
-Adicionar ao `claude_desktop_config.json` (ou equivalente MCP config):
+O `setup.sh` configura automaticamente o MCP no `~/.claude.json`.
+Para configurar manualmente, adicione ao `~/.claude.json`:
 ```json
 {
   "mcpServers": {
     "cmf-research": {
       "command": "python",
-      "args": ["scripts/mcp/cmf_mcp.py"]
+      "args": ["/caminho/absoluto/scripts/mcp/cmf_mcp.py"],
+      "env": {
+        "SQLITE_PATH": "/caminho/absoluto/data/cmf_research.db"
+      }
     }
   }
 }
@@ -114,41 +138,48 @@ python scripts/ingest/seed_company.py \
 
 O script:
 - Upserta em `companies_cl`
-- Ingesta Hechos Esenciales dos últimos 10 anos
+- Ingesta Hechos Esenciales dos últimos 15 anos
 - Ingesta Acta Ordinária + Extraordinária (pestania=78/79)
 - (com `--extract-ata`) Baixa o PDF e salva texto em `texto_extraido`
 
-Funciona tanto localmente via Neon HTTP API (Windows, porta 443)
-quanto no GitHub Actions via psycopg2 (porta 5432).
-
-### 4. Commitar e fazer push
-
-Os workflows diário/mensal passam a incluir a empresa automaticamente
-a partir do próximo ciclo.
+### 4. Os launchd jobs incluem a empresa automaticamente no próximo ciclo.
 
 ---
 
 ## Arquitetura
 
 ```
-GitHub Actions
-  ingest-daily.yml   (seg–sex 08:30 CLT) → ingest_hechos.py
-  ingest-art20.yml   (seg–sex 09:00 CLT) → ingest_art20.py
-  ingest-weekly.yml  (seg    09:00 CLT)  → ingest_sanciones.py
-  ingest-actas.yml   (dia 1 de cada mês) → ingest_actas.py
-  extract-test.yml   (manual, por RUT)   → extract_docs.py
-        ↓
-  Neon PostgreSQL (companies_cl, cmf_docs, cmf_ingest_state, cmf_sanciones, cmf_art20)
-        ↑
-  cmf_mcp.py  — MCP server para consultas via Claude Code
+CMF Portal (Chile)
+  ├── Hechos Esenciales (15 anos) ──→ ingest_hechos.py ──────→┐
+  ├── Art. 20 Insider Trading (10a) → ingest_art20.py ────────→│
+  ├── Sanciones (10 anos) ──────────→ ingest_sanciones.py ────→│ ./data/cmf_research.db
+  ├── Actas de Juntas ─────────────→ ingest_actas.py ─────────→│ (SQLite, sem limite)
+  └── Estados Financeiros ─────────→ ingest_financials.py ────→│
+                                                               ┘
+                                                               ↓
+                                                        cmf_mcp.py (stdio)
+                                                               ↓
+                                                     Claude Code (~/.claude.json)
+
+Automação local (macOS launchd):
+  09:00 seg–sex  → ingest_hechos.py
+  09:05 seg–sex  → ingest_art20.py
+  09:10 segunda  → ingest_sanciones.py
+  09:15 dia-1    → ingest_actas.py
+  10:00 trimestral → ingest_financials.py
+
+Setup nova máquina:
+  git clone → ./setup.sh → 10 min
+  Ingest inicial: ~2-3h (roda sozinho em background)
 ```
 
 **Decisões de design importantes:**
 - **IDs determinísticos:** `MD5(rut || fecha || tipo || desc[:200])[:16]` — re-runs são idempotentes.
-- **Ingest incremental:** `cmf_ingest_state` tem `ultima_data` (hechos) e `ultima_data_art20` por empresa; primeira execução busca 10 anos, execuções seguintes buscam a partir dessa data com overlap de 10 dias.
-- **Conexão Windows:** `seed_company.py` detecta falha do psycopg2 (porta 5432 bloqueada) e cai automaticamente para a Neon HTTP API (porta 443).
+- **Ingest incremental:** `cmf_ingest_state` tem `ultima_data` (hechos) e `ultima_data_art20` por empresa; primeira execução busca 15 anos, execuções seguintes buscam a partir dessa data com overlap de 10 dias.
+- **SQLite WAL mode:** `PRAGMA journal_mode=WAL` + `busy_timeout=30000` em cada conexão. Jobs launchd escalonados (09:00, 09:05, 09:10…) para evitar writers simultâneos.
 - **Match de sanções:** A tabela HTML não tem RUT; o match com a watchlist é feito por substring do nome da empresa após remover sufixos corporativos (S.A., LTDA, etc.).
 - **Art. 20 — dados já estruturados:** diferente de `cmf_docs` (que tem link para PDF), `cmf_art20` armazena todos os campos diretamente da tabela HTML — sem etapa adicional de extração. O campo `observaciones` pode ser truncado pelo próprio portal CMF (~251 chars).
+- **Dados financeiros (cmf_financials):** POST para pestania=3, retorna IFRS consolidado. Extrai receita, lucro líquido, total ativos, caixa, dívida líquida.
 
 ---
 
@@ -160,8 +191,8 @@ Sempre use RUT como chave. Formato: `93.007.000-9` (com pontos e dígito verific
 -- Por ticker
 SELECT rut, nome_cmf FROM companies_cl WHERE ticker = 'SQM-B';
 
--- Por nome parcial
-SELECT rut, ticker, nome_cmf FROM companies_cl WHERE nome_cmf ILIKE '%falabella%';
+-- Por nome parcial (SQLite: LIKE é case-insensitive para ASCII)
+SELECT rut, ticker, nome_cmf FROM companies_cl WHERE lower(nome_cmf) LIKE '%falabella%';
 ```
 
 ## Tabelas e campos principais
@@ -187,6 +218,12 @@ SELECT rut, ticker, nome_cmf FROM companies_cl WHERE nome_cmf ILIKE '%falabella%
 `id (PK), entidade_sancionada, rut_sancionado, rut_empresa_watchlist,`
 `es_watchlist, fecha_sancion, tipo_sancion, monto_clp, descripcion, link_download`
 
+### `cmf_financials` — dados financeiros IFRS por empresa/período
+`id (PK), rut_empresa, ticker, periodo ('YYYY-QN'), tipo ('consolidado'/'individual'),`
+`moeda, receita, ebitda, lucro_liq, total_ativo, divida_liq, caixa, capex`
+
+Fonte: CMF pestania=3 (POST). Valores em milhares na moeda reportada (USD ou CLP).
+
 ### `cmf_art20` — transações Art. 20 (insider trading)
 `id (PK), rut_empresa, ticker, tipo_persona, es_extranjero, rut_sujeto, nome_sujeto,`
 `relacion, relacion_outro, fecha_transacao, fecha_comunicacao, tipo_transacao,`
@@ -210,7 +247,7 @@ SELECT fecha, tipo, descripcion,
        link_download
 FROM cmf_docs
 WHERE rut_empresa = '<RUT>'
-  AND fecha >= CURRENT_DATE - INTERVAL '1 year'
+  AND fecha >= date('now', '-1 year')
 ORDER BY fecha DESC;
 ```
 

@@ -115,7 +115,7 @@ def main():
                 "id": make_id(rut, str(doc["fecha"]), doc["tipo"], doc["descripcion"][:200]),
                 "rut_empresa": rut,
                 "ticker": ticker,
-                "fecha": doc["fecha"],
+                "fecha": doc["fecha"].isoformat() if hasattr(doc["fecha"], "isoformat") else doc["fecha"],
                 "tipo": doc["tipo"],
                 "descripcion": doc["descripcion"],
                 "link_download": doc["link_download"],

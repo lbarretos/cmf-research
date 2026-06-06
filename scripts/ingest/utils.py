@@ -1,27 +1,29 @@
 """
-Helpers compartilhados: conexão Neon (PostgreSQL) e carregamento da watchlist.
+Helpers compartilhados: conexão SQLite e carregamento da watchlist.
 """
 import csv
 import hashlib
 import os
 import re
+import sqlite3
 import sys
 from pathlib import Path
 from typing import Dict, List
 
-import psycopg2
-import psycopg2.extras
 from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).parents[2] / ".env")
 
 WATCHLIST_PATH = Path(__file__).parents[2] / "watchlist_cl.csv"
+DATA_DIR = Path(__file__).parents[2] / "data"
 
-MAX_PAGES = 50  # guarda contra loop infinito no scraper
+MAX_PAGES = 50
 
-_ALLOWED_TABLES = {"companies_cl", "cmf_docs", "cmf_ingest_state", "cmf_sanciones", "cmf_art20"}
+_ALLOWED_TABLES = {
+    "companies_cl", "cmf_docs", "cmf_ingest_state",
+    "cmf_sanciones", "cmf_art20", "company_aliases", "cmf_financials",
+}
 _VALID_IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]*$")
-
 _RUT_PATTERN = re.compile(r"^\d{1,2}\.\d{3}\.\d{3}-[\dkK]$")
 
 
@@ -60,24 +62,31 @@ def watchlist_ruts() -> List:
     return list(load_watchlist().keys())
 
 
-def get_db():
-    """Abre e retorna conexão psycopg2 para o Neon PostgreSQL."""
-    url = os.environ.get("NEON_DATABASE_URL")
-    if not url:
-        print("ERRO: NEON_DATABASE_URL não configurado.", file=sys.stderr)
-        sys.exit(1)
-    try:
-        conn = psycopg2.connect(url)
-        return conn
-    except psycopg2.OperationalError as e:
-        print(f"ERRO: não foi possível conectar ao Neon — {e}", file=sys.stderr)
-        sys.exit(1)
+def get_sqlite_path() -> Path:
+    """Retorna o caminho do banco SQLite via SQLITE_PATH env ou default ./data/cmf_research.db."""
+    path_str = os.environ.get("SQLITE_PATH")
+    if path_str:
+        return Path(path_str)
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    return DATA_DIR / "cmf_research.db"
 
 
-def upsert(conn, table: str, rows: List, conflict_col: str, batch: int = 500):
+def get_db() -> sqlite3.Connection:
+    """Abre e retorna conexão sqlite3. Ativa WAL mode e busy_timeout."""
+    db_path = get_sqlite_path()
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_path))
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=30000")
+    conn.execute("PRAGMA foreign_keys=ON")
+    return conn
+
+
+def upsert(conn: sqlite3.Connection, table: str, rows: List, conflict_col: str, batch: int = 500) -> int:
     """
     Faz INSERT ... ON CONFLICT DO UPDATE para uma lista de dicts.
-    Equivalente ao .upsert() do supabase-py.
+    Requer SQLite 3.24+ (suporte a upsert).
     O caller é responsável pelo conn.commit() após o upsert.
     """
     if not rows:
@@ -88,9 +97,9 @@ def upsert(conn, table: str, rows: List, conflict_col: str, batch: int = 500):
     for col in [*cols, conflict_col]:
         if not _VALID_IDENTIFIER.match(col):
             raise ValueError(f"Nome de coluna inválido: {col!r}")
-    placeholders = ", ".join(["%s"] * len(cols))
+    placeholders = ", ".join(["?"] * len(cols))
     updates = ", ".join(
-        f"{c} = EXCLUDED.{c}" for c in cols if c != conflict_col
+        f"{c} = excluded.{c}" for c in cols if c != conflict_col
     )
     sql = (
         f"INSERT INTO {table} ({', '.join(cols)}) "
@@ -98,13 +107,12 @@ def upsert(conn, table: str, rows: List, conflict_col: str, batch: int = 500):
         f"ON CONFLICT ({conflict_col}) DO UPDATE SET {updates}"
     )
     total = 0
-    with conn.cursor() as cur:
-        for i in range(0, len(rows), batch):
-            chunk = rows[i : i + batch]
-            psycopg2.extras.execute_batch(
-                cur, sql, [tuple(r[c] for c in cols) for r in chunk]
-            )
-            total += len(chunk)
+    cur = conn.cursor()
+    for i in range(0, len(rows), batch):
+        chunk = rows[i : i + batch]
+        cur.executemany(sql, [tuple(r[c] for c in cols) for r in chunk])
+        total += len(chunk)
+    cur.close()
     return total
 
 

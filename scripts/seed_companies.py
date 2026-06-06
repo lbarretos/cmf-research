@@ -2,7 +2,6 @@
 Popula a tabela companies_cl com os dados da watchlist_cl.csv.
 Usar: python scripts/seed_companies.py
 """
-import os
 import sys
 from pathlib import Path
 
@@ -23,19 +22,20 @@ def main():
             info.get("status", "ATIVO"),
         ))
 
-    with conn.cursor() as cur:
-        for rut, ticker, nome, setor, status in rows:
-            cur.execute(
-                """INSERT INTO companies_cl (rut, ticker, nome_cmf, setor, status)
-                   VALUES (%s, %s, %s, %s, %s)
-                   ON CONFLICT (rut) DO UPDATE SET
-                     ticker   = EXCLUDED.ticker,
-                     nome_cmf = EXCLUDED.nome_cmf,
-                     setor    = EXCLUDED.setor,
-                     status   = EXCLUDED.status""",
-                (rut, ticker, nome, setor, status),
-            )
-            print(f"  {ticker} ({rut})")
+    cur = conn.cursor()
+    for rut, ticker, nome, setor, status in rows:
+        cur.execute(
+            """INSERT INTO companies_cl (rut, ticker, nome_cmf, setor, status)
+               VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT (rut) DO UPDATE SET
+                 ticker   = excluded.ticker,
+                 nome_cmf = excluded.nome_cmf,
+                 setor    = excluded.setor,
+                 status   = excluded.status""",
+            (rut, ticker, nome, setor, status),
+        )
+        print(f"  {ticker} ({rut})")
+    cur.close()
 
     conn.commit()
     conn.close()
