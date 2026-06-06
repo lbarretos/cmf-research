@@ -11,10 +11,14 @@ substituídos (REPO, PYTHON, SQLITE_PATH).
 """
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
+import xml.sax.saxutils
 from pathlib import Path
+
+_SAFE_PATH = re.compile(r'^[/\w.\- ]+$')
 
 REPO = Path(__file__).parents[1].resolve()
 PLIST_DIR = REPO / "scripts" / "launchd"
@@ -51,6 +55,11 @@ def install(args):
     python = get_python()
     sqlite_path = get_sqlite_path()
 
+    for label, val in [("REPO", str(REPO)), ("PYTHON", python), ("SQLITE_PATH", sqlite_path)]:
+        if not _SAFE_PATH.match(val):
+            print(f"ERRO: {label} contém caracteres inválidos: {val!r}", file=sys.stderr)
+            sys.exit(1)
+
     print(f"Repo:        {REPO}")
     print(f"Python:      {python}")
     print(f"SQLite:      {sqlite_path}")
@@ -66,9 +75,9 @@ def install(args):
         dst = LAUNCH_AGENTS / f"{job}.plist"
 
         content = src.read_text(encoding="utf-8")
-        content = content.replace("__REPO__", str(REPO))
-        content = content.replace("__PYTHON__", python)
-        content = content.replace("__SQLITE_PATH__", sqlite_path)
+        content = content.replace("__REPO__", xml.sax.saxutils.escape(str(REPO)))
+        content = content.replace("__PYTHON__", xml.sax.saxutils.escape(python))
+        content = content.replace("__SQLITE_PATH__", xml.sax.saxutils.escape(sqlite_path))
 
         dst.write_text(content, encoding="utf-8")
 
