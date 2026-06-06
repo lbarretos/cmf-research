@@ -101,6 +101,7 @@ def migrate_table(pg_conn, sqlite_conn: sqlite3.Connection, table: str, pk: str,
             )
 
         # Convert Postgres booleans/types to SQLite-friendly values
+        from decimal import Decimal
         rows = []
         for row in batch:
             converted = []
@@ -108,6 +109,8 @@ def migrate_table(pg_conn, sqlite_conn: sqlite3.Connection, table: str, pk: str,
                 v = row[col]
                 if isinstance(v, bool):
                     converted.append(1 if v else 0)
+                elif isinstance(v, Decimal):
+                    converted.append(float(v))
                 elif hasattr(v, 'isoformat'):
                     converted.append(v.isoformat())
                 else:
@@ -147,7 +150,10 @@ def main():
     sqlite_conn = get_db()
     sqlite_conn.execute("PRAGMA foreign_keys=OFF")
 
-    tables_to_migrate = TABLES if not args.table else {args.table: TABLES.get(args.table)}
+    if args.table and args.table not in TABLES:
+        print(f"ERRO: tabela desconhecida: {args.table!r}. Opções: {', '.join(TABLES)}", file=sys.stderr)
+        sys.exit(1)
+    tables_to_migrate = TABLES if not args.table else {args.table: TABLES[args.table]}
 
     for table, pk in tables_to_migrate.items():
         migrate_table(pg_conn, sqlite_conn, table, pk, args.dry_run)

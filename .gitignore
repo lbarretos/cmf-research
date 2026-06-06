@@ -7,3 +7,11 @@ __pycache__/
 .venv/
 venv/
 .gstack/
+
+# Banco de dados local — nunca commitar (contém dados privados)
+data/*.db
+data/*.db-wal
+data/*.db-shm
+
+# Logs dos launchd jobs
+logs/
