@@ -1,128 +1,189 @@
 # CMF Research Database
 
-Automated pipeline for collecting and storing regulatory filings from Chilean public companies (CMF / Bolsa de Santiago). Tracks **Hechos Esenciales** (material events) and **Sanciones** (regulatory sanctions) for a watchlist of 92 companies.
+Pipeline local para coleta e armazenamento de eventos regulatórios de empresas abertas chilenas (CMF / Bolsa de Santiago). Acompanha **Hechos Esenciales**, **Sanciones**, **Art. 20 insider trading**, **Actas de Juntas** e **dados financeiros IFRS** para uma watchlist de 91 empresas.
 
-Sister project of [cvm-research](https://github.com/lbarretos/cvm-research) (Brazil/CVM).
+Projeto irmão de [cvm-research](https://github.com/lbarretos/cvm-research) (Brasil/CVM).
 
-## What it does
+> **Backend:** SQLite local (`data/cmf_research.db`) — sem cloud, sem custos, sem limite de storage.
 
-| Data source | Frequency | What gets stored |
+## O que coleta
+
+| Fonte | Frequência | O que armazena |
 |---|---|---|
-| CMF portal — Hechos Esenciales | Daily (weekdays) | Date, type, description, PDF link |
-| CMF portal — Sanciones | Weekly (Mondays) | Date, entity, sanction type, amount (CLP) |
-| CMF portal — Art. 20 insider transactions | Daily (weekdays) | Buyer/seller, relation, shares, amount |
-| CMF portal — Actas de Juntas | Monthly (1st) | Most recent ordinary and extraordinary meeting minutes |
-| PDF text extraction | On-demand / bulk | Full text from PDF filings |
+| CMF — Hechos Esenciales | Seg–sex 09:00 | Data, tipo, descrição, link PDF (15 anos de histórico) |
+| CMF — Art. 20 insider | Seg–sex 09:05 | Comprador/vendedor, relação, ações, valor |
+| CMF — Sanciones | Segunda 09:10 | Data, entidade, tipo, valor (CLP + UF) |
+| CMF — Actas de Juntas | Dia 1 de cada mês | Ata ordinária e extraordinária mais recentes |
+| CMF — Dados financeiros | Trimestral | Balanço IFRS: receita, lucro, ativos, caixa, dívida |
+| Extração de PDFs | Sob demanda | Texto completo dos arquivos PDF |
 
-All data lands in a **Neon PostgreSQL** database (free tier, 10 GB).
+---
 
-## Prerequisites
+## Guia de inicialização (nova máquina)
 
-- Python 3.12+
-- A [Neon](https://neon.tech) account with a free database
-- `pip install -r requirements.txt`
-
-## Setup
+### Opção A — setup em um comando (~10 min)
 
 ```bash
-# 1. Clone and configure credentials
 git clone https://github.com/lbarretos/cmf-research.git
 cd cmf-research
-cp .env.example .env
-# Edit .env and fill in your NEON_DATABASE_URL
+./setup.sh
+```
 
-# 2. Install dependencies
+O `setup.sh` faz tudo: instala deps, cria banco SQLite, executa migrations, popula a watchlist, instala os launchd jobs e configura o MCP no Claude Code.
+
+### Opção B — passo a passo
+
+```bash
+# 1. Clonar e entrar no projeto
+git clone https://github.com/lbarretos/cmf-research.git
+cd cmf-research
+
+# 2. Instalar dependências Python
 pip install -r requirements.txt
 
-# 3. Create tables
+# 3. Criar o banco SQLite e as tabelas
 python scripts/run_migrations.py
+# → cria data/cmf_research.db com todas as 7 tabelas
 
-# 4. Seed company watchlist (92 companies)
+# 4. Popular a watchlist (91 empresas)
 python scripts/seed_companies.py
 
-# 5. Initial ingest — Hechos Esenciales (up to 10 years of history)
-python scripts/ingest/ingest_hechos.py
-
-# 6. Initial ingest — Sanciones
-python scripts/ingest/ingest_sanciones.py
+# 5. (Opcional) Configurar caminho do banco no .env
+cp .env.example .env
+# Por padrão usa ./data/cmf_research.db — edite só se quiser outro caminho
 ```
 
-## Automation (GitHub Actions)
+---
 
-Add your `NEON_DATABASE_URL` as a repository secret (`Settings → Secrets → Actions`) and the scheduled workflows will run automatically:
+## Baixar o primeiro conjunto de dados
 
-| Workflow | Schedule | What it runs |
+Rode os ingests em background. O conjunto completo leva ~2–3h.
+
+```bash
+# 15 anos de Hechos Esenciales para todas as 91 empresas (~2h)
+python scripts/ingest/ingest_hechos.py &
+
+# Art. 20 insider trading (~30 min)
+python scripts/ingest/ingest_art20.py &
+
+# Sanciones CMF (~5 min)
+python scripts/ingest/ingest_sanciones.py &
+
+# Actas de Juntas (~15 min)
+python scripts/ingest/ingest_actas.py &
+
+# Dados financeiros IFRS — últimos 10 anos por empresa (~1h)
+python scripts/ingest/ingest_financials.py &
+
+# Aguardar todos terminarem
+wait && echo "Ingest completo"
+```
+
+Se você já tem dados em outro banco (Neon PostgreSQL), pode migrar preservando os PDFs extraídos:
+```bash
+# Adicionar NEON_DATABASE_URL ao .env, depois:
+python scripts/migrate_neon_to_sqlite.py --dry-run   # prévia
+python scripts/migrate_neon_to_sqlite.py              # executa
+```
+
+---
+
+## Ativar sincronização automática local
+
+A sincronização usa **launchd** (macOS) — sem GitHub Actions, sem internet além do portal CMF.
+
+```bash
+# Instalar todos os jobs (5 jobs)
+python scripts/setup_launchd.py
+
+# Verificar estado
+python scripts/setup_launchd.py --status
+
+# Remover (se quiser desativar)
+python scripts/setup_launchd.py --uninstall
+```
+
+**Agendamento configurado:**
+
+| Job | Quando | Script |
 |---|---|---|
-| `ingest-daily.yml` | Weekdays 08:30 CLT | `ingest_hechos.py` |
-| `ingest-art20.yml` | Weekdays 09:00 CLT | `ingest_art20.py` (Art. 20 insider transactions) |
-| `ingest-weekly.yml` | Mondays 09:00 CLT | `ingest_sanciones.py` |
-| `ingest-actas.yml` | 1st of each month | `ingest_actas.py` (meeting minutes) |
-| `setup.yml` | Manual only | Migrations + seed (run once on setup) |
+| ingest-hechos | Seg–sex 09:00 | `ingest_hechos.py` |
+| ingest-art20 | Seg–sex 09:05 | `ingest_art20.py` |
+| ingest-sanciones | Segunda 09:10 | `ingest_sanciones.py` |
+| ingest-actas | Dia 1 de cada mês 09:15 | `ingest_actas.py` |
+| ingest-financials | Trimestral 10:00 | `ingest_financials.py` |
 
-Two additional workflows can be triggered manually:
-- `extract-test.yml` — extract PDF text for a specific company and date range
-- `extract-bulk.yml` — bulk PDF extraction across the full watchlist
+Os jobs só rodam se o Mac estiver ligado no horário. Os logs ficam em `logs/`.
 
-## Project structure
+---
+
+## MCP para Claude Code
+
+Após o `./setup.sh`, o MCP já está configurado no `~/.claude.json`. Reinicie o Claude Code para ativar.
+
+Para configurar manualmente:
+```bash
+jq '.mcpServers["cmf-research"] = {
+  "command": "/usr/local/bin/python3",
+  "args": ["/caminho/cmf-research/scripts/mcp/cmf_mcp.py"],
+  "env": {"SQLITE_PATH": "/caminho/cmf-research/data/cmf_research.db"}
+}' ~/.claude.json > /tmp/tmp.json && mv /tmp/tmp.json ~/.claude.json
+```
+
+Ferramentas disponíveis: `listar_empresas`, `buscar_documentos`, `ler_documento`, `buscar_texto`, `buscar_sancoes`, `buscar_transacoes`, `buscar_movimentacoes_acionarias`.
+
+---
+
+## Estrutura do projeto
 
 ```
-migrations/          # SQL schema (run in order via run_migrations.py)
+data/                    # Banco SQLite local (no .gitignore — não vai pro GitHub)
+  cmf_research.db
+logs/                    # Logs dos launchd jobs (no .gitignore)
+migrations/
+  sqlite/                # Migrations SQLite
 scripts/
   ingest/
-    ingest_hechos.py        # Scraper for Hechos Esenciales
-    ingest_sanciones.py     # Scraper for CMF sanctions
-    ingest_art20.py         # Scraper for Art. 20 insider transactions
-    ingest_actas.py             # Scraper for meeting minutes (Actas de Juntas)
-    extract_docs.py             # PDF text extraction (on-demand or --retry-failed)
-    extract_sanciones_monto.py  # Extract sanction fine amounts (UF) from PDFs
-    seed_company.py             # Bootstrap a single new company (ingest + optional extract)
-    utils.py                # DB connection, watchlist loader, upsert helper
+    ingest_hechos.py          # Hechos Esenciales (15 anos)
+    ingest_art20.py           # Art. 20 insider trading
+    ingest_sanciones.py       # Sanciones CMF
+    ingest_actas.py           # Actas de Juntas
+    ingest_financials.py      # Dados financeiros IFRS
+    extract_docs.py           # Extração de texto de PDFs
+    extract_sanciones_monto.py # Valores de multa em UF
+    seed_company.py           # Bootstrap de uma nova empresa
+    utils.py                  # Conexão SQLite, watchlist, upsert
+  launchd/               # Templates de plist para macOS
   mcp/
-    cmf_mcp.py              # MCP server for querying the database via Claude
+    cmf_mcp.py           # MCP server para Claude Code
   preflight/
-    check_cmf_portal.py     # Sanity-check CMF portal endpoints
-  reset_empty_extractions.py   # Reset docs with empty extracted text so they retry
-  reset_failed_extractions.py  # Reset docs where extraction failed so they retry
+    check_cmf_portal.py  # Verifica acesso ao portal CMF
+  migrate_neon_to_sqlite.py  # Migração Neon → SQLite
+  setup_launchd.py       # Instala/remove launchd jobs
   run_migrations.py
   seed_companies.py
-watchlist_cl.csv     # 92 Chilean companies (RUT, ticker, sector)
-.env.example         # Connection string template
-CLAUDE.md            # Technical reference (schema, queries, endpoints)
+setup.sh                 # Setup completo em um comando
+watchlist_cl.csv         # 91 empresas (RUT, ticker, setor)
+.env.example             # Template de configuração
+CLAUDE.md                # Referência técnica (schema, queries, endpoints)
 ```
 
-## Database schema
+## Schema do banco
 
 ```
 companies_cl      — watchlist (rut PK, ticker, nome_cmf, setor, status)
-company_aliases   — alternate names for sanctions matching (holding + subsidiaries)
-cmf_docs          — filings (id, rut_empresa, fecha, tipo, descripcion,
-                             link_download, texto_extraido, extracao_falhou)
-cmf_ingest_state  — last ingested date per company (for incremental runs)
-cmf_sanciones     — sanctions (entidade, fecha, tipo, monto_clp,
-                               rut_empresa_watchlist, es_watchlist)
-cmf_art20         — Art. 20 insider transactions (buyer/seller, relation, shares,
-                                                   amount, security type)
+company_aliases   — nomes alternativos para matching de sanções
+cmf_docs          — documentos (id, rut_empresa, fecha, tipo, descripcion,
+                                link_download, texto_extraido, extracao_falhou)
+cmf_ingest_state  — data do último ingest por empresa (runs incrementais)
+cmf_sanciones     — sanções (entidade, fecha, tipo, monto_clp, monto_uf,
+                              rut_empresa_watchlist, es_watchlist)
+cmf_art20         — transações insider (comprador/vendedor, relação, ações, valor)
+cmf_financials    — dados IFRS (periodo, receita, lucro_liq, total_ativo,
+                                  divida_liq, caixa, capex)
 ```
 
-## MCP server (optional)
-
-If you use [Claude Code](https://claude.ai/code), you can query the database conversationally via the included MCP server:
-
-```bash
-pip install -r scripts/mcp/requirements.txt
-# Add to your Claude Code MCP config:
-# command: python scripts/mcp/cmf_mcp.py
-```
-
-Available tools: `listar_empresas`, `buscar_documentos`, `ler_documento`, `buscar_texto`, `buscar_sancoes`, `buscar_transacoes`, `buscar_movimentacoes_acionarias`.
-
-## Watchlist
-
-The 92 companies span: mining, retail, energy, banking, fisheries, construction, telecoms, real estate, and more. See `watchlist_cl.csv` for the full list. Companies without a CMF portal RUT (e.g. Banco de Chile, Banco Santander) are marked `PENDENTE` and skipped during ingest.
-
-## Extending
-
-To add a company, use `seed_company.py` for a fully-automated bootstrap:
+## Adicionar uma empresa
 
 ```bash
 python scripts/ingest/seed_company.py \
@@ -131,8 +192,6 @@ python scripts/ingest/seed_company.py \
   --nome "SOCIEDAD MATRIZ SAAM S.A." \
   --setor "Portuario/Logistica"
 ```
-
-This upserts the company, ingests 10 years of Hechos Esenciales, and ingests the latest meeting minutes. See `CLAUDE.md` for the full add-company workflow. Alternatively, edit `watchlist_cl.csv` directly and re-run `seed_companies.py`; the next scheduled ingest picks up the new company automatically.
 
 ## License
 
