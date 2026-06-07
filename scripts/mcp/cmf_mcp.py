@@ -72,31 +72,38 @@ def buscar_documentos(
     desde: str = "2023-01-01",
     ate: str = "2099-12-31",
     tipo: str = "",
+    categoria: str = "",
     limit: int = 50,
 ) -> str:
     """
     Lista hechos esenciales de uma empresa por RUT.
     Parâmetros:
-      rut   — RUT no formato 89.862.200-2
-      desde — data inicial YYYY-MM-DD (padrão: 2023-01-01)
-      ate   — data final YYYY-MM-DD
-      tipo  — filtro de tipo ('Hecho Esencial', 'Información de Interés', etc.)
-      limit — máximo de resultados (padrão: 50)
-
-    Dica: para dividendos, use buscar_texto(rut, 'dividendo').
+      rut       — RUT no formato 89.862.200-2
+      desde     — data inicial YYYY-MM-DD (padrão: 2023-01-01)
+      ate       — data final YYYY-MM-DD
+      tipo      — filtro de tipo ('Hecho Esencial', 'Información de Interés', etc.)
+      categoria — filtro temático: dividendo | junta | directorio | m_a | capital |
+                  accionario | credito | outro
+      limit     — máximo de resultados (padrão: 50)
     """
-    tipo_filter = "AND tipo = ?" if tipo else ""
-    params = [rut, desde, ate] if not tipo else [rut, desde, ate, tipo]
+    filters = []
+    params: list = [rut, desde, ate]
+    if tipo:
+        filters.append("AND tipo = ?")
+        params.append(tipo)
+    if categoria:
+        filters.append("AND categoria = ?")
+        params.append(categoria)
     params.append(int(limit))
     rows = _sql(
         f"""
-        SELECT id, fecha, tipo, descripcion,
+        SELECT id, fecha, tipo, descripcion, categoria,
                texto_extraido IS NOT NULL AS tem_texto,
                link_download
         FROM cmf_docs
         WHERE rut_empresa = ?
           AND fecha BETWEEN ? AND ?
-          {tipo_filter}
+          {' '.join(filters)}
         ORDER BY fecha DESC
         LIMIT ?
         """,
@@ -107,7 +114,8 @@ def buscar_documentos(
     lines = []
     for r in rows:
         tem = "✓" if r["tem_texto"] else "·"
-        lines.append(f"[{r['fecha']}] {tem} {r['tipo'][:30]:30} {r['descripcion'][:60]}")
+        cat = f"[{r['categoria']}]" if r["categoria"] else ""
+        lines.append(f"[{r['fecha']}] {tem} {cat:12} {r['descripcion'][:55]}")
         lines.append(f"  id={r['id']}  link={r['link_download'] or 'N/A'}")
     return f"{len(rows)} documentos encontrados:\n\n" + "\n".join(lines)
 

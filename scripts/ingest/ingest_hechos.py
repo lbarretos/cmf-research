@@ -18,6 +18,7 @@ from bs4 import BeautifulSoup
 
 sys.path.insert(0, str(Path(__file__).parent))
 from utils import get_db, load_watchlist, make_id, upsert
+from classify_hecho import classificar
 
 CMF_BASE = "https://www.cmfchile.cl"
 SEARCH_URL = CMF_BASE + "/institucional/mercados/consulta_busqueda.php"
@@ -233,6 +234,7 @@ def main():
                 "tipo": doc["tipo"],
                 "descripcion": doc["descripcion"],
                 "link_download": doc["link_download"],
+                "categoria": classificar(doc["descripcion"]),
             }
             for doc in docs
         ]
