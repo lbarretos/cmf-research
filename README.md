@@ -40,6 +40,8 @@ cd cmf-research
 
 # 2. Instalar dependências Python
 pip install -r requirements.txt
+# Para rodar os testes localmente (fpdf2, pytest):
+pip install -r requirements-dev.txt
 
 # 3. Criar o banco SQLite e as tabelas
 python scripts/run_migrations.py
@@ -174,7 +176,8 @@ CLAUDE.md                # Referência técnica (schema, queries, endpoints)
 companies_cl      — watchlist (rut PK, ticker, nome_cmf, setor, status)
 company_aliases   — nomes alternativos para matching de sanções
 cmf_docs          — documentos (id, rut_empresa, fecha, tipo, descripcion,
-                                link_download, texto_extraido, extracao_falhou)
+                                link_download, texto_extraido, extracao_falhou,
+                                categoria)  ← tema: dividendo|junta|m_a|...
 cmf_ingest_state  — data do último ingest por empresa (runs incrementais)
 cmf_sanciones     — sanções (entidade, fecha, tipo, monto_clp, monto_uf,
                               rut_empresa_watchlist, es_watchlist)

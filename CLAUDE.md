@@ -72,6 +72,10 @@ python scripts/ingest/extract_sanciones_monto.py --dry-run  # mostra sem salvar
 python scripts/reset_failed_extractions.py    # marca extracao_falhou como 0
 python scripts/reset_empty_extractions.py     # limpa texto_extraido vazio para re-tentar
 
+# Classificação temática de hechos
+python scripts/classify_hechos.py             # classifica todos os docs sem categoria
+python scripts/classify_hechos.py --dry-run   # prévia da distribuição sem salvar
+
 # Migrar Neon → SQLite (preserva texto_extraido)
 python scripts/migrate_neon_to_sqlite.py --dry-run  # prévia
 python scripts/migrate_neon_to_sqlite.py            # executa
@@ -205,12 +209,22 @@ SELECT rut, ticker, nome_cmf FROM companies_cl WHERE lower(nome_cmf) LIKE '%fala
 
 ### `cmf_docs` — Hechos Esenciales e outros eventos
 `id (PK), rut_empresa, ticker, fecha, tipo, descripcion, link_download,`
-`texto_extraido (NULL = não extraído), extracao_falhou`
+`texto_extraido (NULL = não extraído), extracao_falhou, categoria`
 
 **Tipos relevantes:**
 - `'Hecho Esencial'` — eventos materiais (equivalente ao Fato Relevante CVM)
 - `'Información de Interés'` — comunicados gerais
 - `'Acta Junta Ordinaria'` / `'Acta Junta Extraordinaria'` — atas de assembleia
+
+**Categorias temáticas (`categoria`)** — classificadas automaticamente por `scripts/ingest/classify_hecho.py`:
+- `dividendo` — reparto de utilidades, política de dividendos
+- `junta` — junta ordinária ou extraordinária de acionistas
+- `directorio` — mudanças na administração, representante legal
+- `m_a` — fusões, divisões, aquisição/alienação de pacotes acionários
+- `capital` — colocação de valores em mercado (emissões)
+- `accionario` — mudanças na propriedade, toma de controle, partes relacionadas
+- `credito` — suscripção de créditos, renovação de contratos
+- `outro` — "Otros" e demais categorias do portal CMF
 
 ### `cmf_ingest_state` — controle de ingest por empresa
 `rut_empresa (PK), ultima_data`
