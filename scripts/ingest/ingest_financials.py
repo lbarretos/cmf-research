@@ -100,38 +100,20 @@ def fetch_financials(rut: str, params: dict, ano: str, mm: str, tipo: str = "C")
     elif "clp" in header_text.lower() or "peso" in header_text.lower():
         moeda = "CLP"
 
-    # Parse all tables into label → value mapping
+    # CMF HTML has <td> cells floating outside <tr> wrappers — find_all("tr")
+    # returns only the header row and misses all data. Collect <td> elements
+    # directly: section headers have colspan="3" (skip); data rows come in
+    # groups of 3 (label, current value, prior value).
     label_values: dict[str, float] = {}
-
-    for table in tables[1:6]:  # balance sheet, income statement, OCI
-        text = table.get_text("\n", strip=True)
-        for line in text.splitlines():
-            # Lines look like: "Label\n12345\n67890" (current, prior)
-            # We take the FIRST (most recent) value on each line
-            parts = [p.strip() for p in line.split("\n") if p.strip()]
-            if not parts:
-                continue
-            label = parts[0].lower().strip()
-            # Find first numeric value after the label
-            for val_str in parts[1:]:
-                val = _parse_number(val_str)
-                if val is not None:
-                    if label not in label_values:
-                        label_values[label] = val
-                    break
-
-    # Better approach: iterate rows
-    label_values = {}
     for table in tables[1:6]:
-        rows = table.find_all("tr")
-        for row in rows:
-            cells = [td.get_text(strip=True) for td in row.find_all(["td", "th"])]
-            if len(cells) < 2:
-                continue
-            label = cells[0].lower().strip()
-            val = _parse_number(cells[1])
+        tds = [td for td in table.find_all("td") if not td.get("colspan")]
+        i = 0
+        while i + 2 < len(tds):
+            label = tds[i].get_text(strip=True).lower()
+            val = _parse_number(tds[i + 1].get_text(strip=True))
             if val is not None and label not in label_values:
                 label_values[label] = val
+            i += 3
 
     if not label_values:
         return None
