@@ -9,7 +9,10 @@ Coleta TODAS as tabelas da página (DRE, Balanço e DFC) e armazena:
   cmf_demonstrativos — todos os rótulos IFRS como linhas (habilitam vw_dre_cl / vw_dfc_cl)
 
 Por padrão processa tipo=C (consolidado) e tipo=I (individual).
-EBITDA derivado de EBIT + D&A quando ambos disponíveis na DFC.
+EBITDA = EBIT + D&A quando ambos disponíveis; quando D&A ausente, EBITDA = EBIT (aproximação).
+D&A vem da seção de método indireto da DFC (IAS 7.20). Empresas que adotam método direto ainda
+devem publicar essa reconciliação; se a tabela da reconciliação tiver estrutura diferente de
+3 colunas, o parser pode não capturar D&A — ver comentário em fetch_financials().
 Capex = abs(compras de propiedades, plantas y equipos) da DFC.
 
 Uso:
@@ -129,6 +132,13 @@ def fetch_financials(rut: str, params: dict, ano: str, mm: str, tipo: str = "C")
     # groups of 3 (label, current value, prior value).
     # Lemos TODAS as tabelas da página (tables[1:]) para capturar DRE,
     # Balanço e DFC numa única passagem.
+    #
+    # Algumas tabelas (ex: nota de reconciliação método indireto, IAS 7.20, e
+    # demonstração de mutações do patrimônio) têm estrutura diferente de 3 colunas.
+    # Nessas tabelas o i+=3 desalinha e células de valor ficam na posição de label,
+    # produzindo labels numéricos (ex: '114.870': 3838162). O guard
+    # `_parse_number(label) is None` descarta esses pares inválidos.
+    # TODO: detectar número de colunas por tabela para capturar D&A da reconciliação.
     label_values: dict[str, float] = {}
     for table in tables[1:]:
         tds = [td for td in table.find_all("td") if not td.get("colspan")]
@@ -136,7 +146,7 @@ def fetch_financials(rut: str, params: dict, ano: str, mm: str, tipo: str = "C")
         while i + 2 < len(tds):
             label = tds[i].get_text(strip=True).lower()
             val = _parse_number(tds[i + 1].get_text(strip=True))
-            if val is not None and label not in label_values:
+            if val is not None and label not in label_values and _parse_number(label) is None:
                 label_values[label] = val
             i += 3
 
@@ -160,7 +170,8 @@ def fetch_financials(rut: str, params: dict, ano: str, mm: str, tipo: str = "C")
     caixa = result.get("caixa") or 0
     result["divida_liq"] = (divida_total - caixa) if divida_total else None
 
-    # EBITDA = EBIT + D&A (ambos da DFC/DRE)
+    # EBITDA = EBIT + D&A. Quando D&A ausente (método direto sem reconciliação
+    # capturada), usa EBIT como aproximação — campo ebitda reflete isso.
     ebit = result.pop("_ebit") or 0
     da   = result.pop("_da")   or 0
     result["ebitda"] = (ebit + da) if (ebit or da) else None

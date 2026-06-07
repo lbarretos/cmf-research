@@ -14,6 +14,7 @@ Ferramentas disponíveis:
   describe_table(table)                    → colunas e tipos de uma tabela
   query(sql, limit)                        → executa SELECT ad-hoc (somente leitura)
 """
+import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -529,7 +530,8 @@ def query(sql: str, limit: int = 500) -> str:
     normalized = sql.strip().lstrip(";").upper()
     if not normalized.startswith("SELECT") and not normalized.startswith("WITH"):
         return "Erro: apenas instruções SELECT ou WITH (CTE) são permitidas."
-    if any(kw in normalized for kw in ("INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "CREATE", "ATTACH")):
+    # Word-boundary check: evita falso positivo em nomes como 'delete_stats' ou 'create_date'
+    if re.search(r'\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|ATTACH)\b', normalized):
         return "Erro: instrução não permitida. Use apenas SELECT."
 
     limit = max(1, min(int(limit), 5000))

@@ -1,6 +1,6 @@
--- Linha a linha dos demonstrativos IFRS — DRE e Balanço.
+-- Linha a linha dos demonstrativos IFRS — DRE, Balanço e DFC.
 -- Cada conta/valor vira uma linha (layout "tall"), sem perder rótulos raros.
--- As views abaixo pivotam os labels mais comuns em colunas para análise direta.
+-- Views de pivô definidas em 012_update_views.sql (vw_dre_cl, vw_balanco_cl, vw_dfc_cl).
 
 CREATE TABLE IF NOT EXISTS cmf_demonstrativos (
     id          TEXT PRIMARY KEY,   -- MD5(rut||periodo||tipo||conta)[:16]
@@ -16,55 +16,6 @@ CREATE TABLE IF NOT EXISTS cmf_demonstrativos (
 
 CREATE INDEX IF NOT EXISTS idx_cmf_dem_rut_periodo
     ON cmf_demonstrativos (rut_empresa, periodo);
-
--- ── DRE (Demonstração de Resultado) ─────────────────────────────────────────
-
-CREATE VIEW IF NOT EXISTS vw_dre_cl AS
-SELECT
-    rut_empresa,
-    ticker,
-    periodo,
-    tipo,
-    moeda,
-    -- Receita
-    COALESCE(
-        MAX(CASE WHEN conta = 'ingresos de actividades ordinarias'          THEN valor END),
-        MAX(CASE WHEN conta = 'ingresos por ventas'                         THEN valor END)
-    ) AS receita,
-    -- Custo de vendas
-    MAX(CASE WHEN conta = 'costo de ventas'                                 THEN valor END) AS costo_ventas,
-    -- Lucro bruto
-    MAX(CASE WHEN conta = 'ganancia bruta'                                  THEN valor END) AS lucro_bruto,
-    -- Resultado operacional / EBIT
-    COALESCE(
-        MAX(CASE WHEN conta = 'ganancias (pérdidas) de actividades operacionales'  THEN valor END),
-        MAX(CASE WHEN conta = 'ganancia (pérdida) de actividades operacionales'    THEN valor END),
-        MAX(CASE WHEN conta = 'resultado operacional'                              THEN valor END)
-    ) AS ebit,
-    -- Receitas financeiras
-    COALESCE(
-        MAX(CASE WHEN conta = 'ingresos financieros'                        THEN valor END),
-        MAX(CASE WHEN conta = 'ingresos por intereses'                      THEN valor END)
-    ) AS receitas_financeiras,
-    -- Despesas financeiras
-    COALESCE(
-        MAX(CASE WHEN conta = 'costos financieros'                          THEN valor END),
-        MAX(CASE WHEN conta = 'gastos financieros'                          THEN valor END)
-    ) AS despesas_financeiras,
-    -- Lucro antes IR
-    COALESCE(
-        MAX(CASE WHEN conta = 'ganancia (pérdida), antes de impuestos'      THEN valor END),
-        MAX(CASE WHEN conta = 'ganancia (pérdida) antes de impuestos'       THEN valor END)
-    ) AS lair,
-    -- Lucro líquido atribuível aos controladores
-    COALESCE(
-        MAX(CASE WHEN conta = 'ganancia (pérdida) atribuible a los propietarios de la controladora' THEN valor END),
-        MAX(CASE WHEN conta = 'ganancia (pérdida), atribuible a los propietarios de la controladora' THEN valor END),
-        MAX(CASE WHEN conta = 'ganancia (pérdida) atribuible a propietarios de la controladora' THEN valor END),
-        MAX(CASE WHEN conta = 'ganancia (pérdida)'                          THEN valor END)
-    ) AS lucro_liq
-FROM cmf_demonstrativos
-GROUP BY rut_empresa, ticker, periodo, tipo, moeda;
 
 -- ── Balanço ──────────────────────────────────────────────────────────────────
 

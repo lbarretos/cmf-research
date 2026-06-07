@@ -319,6 +319,15 @@ class TestQuery:
         assert isinstance(result, str)
         assert "Erro" not in result
 
+    def test_cte_com_nome_contendo_delete_permitida(self):
+        # Regressão: substring 'DELETE' em nome de CTE não deve bloquear query legítima
+        result = cmf_mcp.query("WITH delete_stats AS (SELECT COUNT(*) AS n FROM companies_cl) SELECT n FROM delete_stats")
+        assert "Erro" not in result
+
+    def test_cte_com_nome_contendo_update_permitida(self):
+        result = cmf_mcp.query("WITH update_log AS (SELECT 1 AS n) SELECT n FROM update_log")
+        assert "Erro" not in result
+
     def test_limit_informado_no_resultado(self):
         result = cmf_mcp.query("SELECT ticker FROM companies_cl", limit=1)
         assert "(1 linhas)" in result
