@@ -12,7 +12,7 @@ Passos executados:
   4. (Opcional) Extração de texto do PDF da Acta Ordinária mais recente
 
 IMPORTANTE: adicione também a linha no watchlist_cl.csv antes de rodar este script,
-para que os workflows do GitHub Actions incluam a empresa nos ingests futuros.
+para que os launchd jobs incluam a empresa nos ingests futuros.
 """
 import argparse
 import hashlib
