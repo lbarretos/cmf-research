@@ -105,7 +105,8 @@ Para configurar manualmente, adicione ao `~/.claude.json`:
 ```
 
 Ferramentas disponíveis: `listar_empresas`, `buscar_documentos`, `ler_documento`,
-`buscar_texto` (full-text em PDFs extraídos), `buscar_sancoes`.
+`buscar_texto` (full-text em PDFs extraídos), `buscar_sancoes`, `buscar_transacoes`
+(Art. 20 insider trading), `buscar_movimentacoes_acionarias` (Art. 20 + Hechos combinados).
 
 ## Como adicionar uma nova empresa
 
@@ -346,7 +347,7 @@ GET https://www.cmfchile.cl/institucional/inc/tra/art_20.php
 Retorna tabela HTML com 22 colunas. Primeiras 3 linhas: nome da empresa, RUT, cabeçalhos.
 Dados a partir da linha 4. RUT e DV do sujeto vêm em colunas separadas — juntar como `RUT-DV`.
 Tipo Transação: `E`=Enajenación (venda), `A`=Adquisición (compra); outros códigos existem.
-Script: `scripts/ingest/ingest_art20.py` | Workflow: `ingest-art20.yml` (diário, seg–sex)
+Script: `scripts/ingest/ingest_art20.py` | Automação: launchd `com.cmf-research.ingest-art20` (seg–sex 09:05)
 
 ### Sanções (HTML estático)
 
@@ -365,6 +366,16 @@ NEON_DATABASE_URL=postgresql://user:pass@ep-xxx.neon.tech/neondb?sslmode=require
 Configurar em: `.env` (local) e `Settings → Secrets` no GitHub Actions.
 
 ## Monitorar uso do banco
-```sql
-SELECT pg_size_pretty(pg_database_size(current_database())) AS tamanho_db;
+```bash
+# Tamanho do arquivo (mais simples)
+du -sh data/cmf_research.db
+
+# Contagem de linhas por tabela (via SQLite)
+python3 -c "
+import sqlite3
+con = sqlite3.connect('data/cmf_research.db')
+for (t,) in con.execute(\"SELECT name FROM sqlite_master WHERE type='table'\").fetchall():
+    n = con.execute(f'SELECT COUNT(*) FROM {t}').fetchone()[0]
+    print(f'{t}: {n:,}')
+"
 ```
