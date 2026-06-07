@@ -4,14 +4,19 @@ Ingest de dados financeiros (IFRS) da CMF Chile — pestania=3.
 Endpoint: POST entidad.php?...&pestania=3
 Form: forma=F, mm (03/06/09/12), aa (ano), tipo (C=Consolidado/I=Individual), tipo_norma=IFRS
 
-Armazena:
-  cmf_financials     — 7 campos agregados (backward-compat com MCP e queries existentes)
-  cmf_demonstrativos — todos os rótulos IFRS como linhas (habilita DRE/balanço completo)
+Coleta TODAS as tabelas da página (DRE, Balanço e DFC) e armazena:
+  cmf_financials     — campos agregados (receita, ebitda, capex, lucro_liq, …)
+  cmf_demonstrativos — todos os rótulos IFRS como linhas (habilitam vw_dre_cl / vw_dfc_cl)
+
+Por padrão processa tipo=C (consolidado) e tipo=I (individual).
+EBITDA derivado de EBIT + D&A quando ambos disponíveis na DFC.
+Capex = abs(compras de propiedades, plantas y equipos) da DFC.
 
 Uso:
   python scripts/ingest/ingest_financials.py            # todos os trimestres disponíveis
   python scripts/ingest/ingest_financials.py --rut 90.690.000-9
   python scripts/ingest/ingest_financials.py --ano 2024 --trimestre 4
+  python scripts/ingest/ingest_financials.py --apenas-consolidado
 """
 import argparse
 import re
@@ -32,29 +37,50 @@ REQUEST_DELAY_S = 1.5
 ANOS_HISTORICO = 10
 TRIMESTRES = ["12", "09", "06", "03"]
 
-# Mapeamento de rótulos IFRS → campo no banco
-# Usamos LOWER() dos rótulos para match robusto
+# Mapeamento de rótulos IFRS → campo no banco (DRE, Balanço e DFC)
+# Usamos LOWER() dos rótulos para match robusto; primeiro match vence.
 _LABEL_MAP = {
+    # ── DRE ──────────────────────────────────────────────────────────────────
     # Receita
-    "ingresos de actividades ordinarias": "receita",
-    "ingresos por ventas":                "receita",
+    "ingresos de actividades ordinarias":           "receita",
+    "ingresos por ventas":                          "receita",
+    # EBIT (resultado operacional — intermediário para EBITDA)
+    "ganancias (pérdidas) de actividades operacionales": "_ebit",
+    "ganancia (pérdida) de actividades operacionales":   "_ebit",
+    "resultado operacional":                             "_ebit",
     # Lucro líquido atribuível ao controlador
-    "ganancia (pérdida) atribuible a los propietarios de la controladora": "lucro_liq",
+    "ganancia (pérdida) atribuible a los propietarios de la controladora":  "lucro_liq",
     "ganancia (pérdida), atribuible a los propietarios de la controladora": "lucro_liq",
     "ganancia (pérdida) atribuible a propietarios de la controladora":      "lucro_liq",
-    # Lucro total (fallback se acima não encontrar)
-    "ganancia (pérdida)":                 "lucro_liq",
+    # Lucro total (fallback)
+    "ganancia (pérdida)":                                "lucro_liq",
+    # ── Balanço ────��──────────────────────────────────────────────────────────
     # Total ativos
-    "total de activos":                   "total_ativo",
-    "activos totales":                    "total_ativo",
+    "total de activos":                              "total_ativo",
+    "activos totales":                               "total_ativo",
     # Caixa
-    "efectivo y equivalentes al efectivo": "caixa",
+    "efectivo y equivalentes al efectivo":           "caixa",
     # Dívida CP
-    "otros pasivos financieros corrientes": "_divida_cp",
-    "pasivos financieros corrientes":       "_divida_cp",
+    "otros pasivos financieros corrientes":          "_divida_cp",
+    "pasivos financieros corrientes":                "_divida_cp",
     # Dívida LP
-    "otros pasivos financieros no corrientes": "_divida_lp",
-    "pasivos financieros no corrientes":       "_divida_lp",
+    "otros pasivos financieros no corrientes":       "_divida_lp",
+    "pasivos financieros no corrientes":             "_divida_lp",
+    # ── DFC (Demonstração de Fluxo de Caixa) ─────────────────────────────────
+    # D&A — componente para derivar EBITDA = EBIT + D&A
+    "depreciación y amortización":                          "_da",
+    "gastos por depreciaciones y amortizaciones":           "_da",
+    "depreciación, amortización y agotamiento":             "_da",
+    "depreciación y amortización de propiedades, plantas y equipos": "_da",
+    "gasto por depreciación y amortización":                "_da",
+    # Capex — compras de PP&E (valor tipicamente negativo na DFC; armazenamos abs)
+    # Nota: CMF usa singular ("planta y equipo") e plural ("plantas y equipos")
+    "compras de propiedades, planta y equipo":              "_capex",
+    "compras de propiedades, plantas y equipos":            "_capex",
+    "adquisiciones de propiedades, plantas y equipos":      "_capex",
+    "adquisiciones de propiedades, planta y equipo":        "_capex",
+    "pagos por compra de propiedades, plantas y equipos":   "_capex",
+    "adquisicion de propiedades, plantas y equipos":        "_capex",
 }
 
 
@@ -101,8 +127,10 @@ def fetch_financials(rut: str, params: dict, ano: str, mm: str, tipo: str = "C")
     # returns only the header row and misses all data. Collect <td> elements
     # directly: section headers have colspan="3" (skip); data rows come in
     # groups of 3 (label, current value, prior value).
+    # Lemos TODAS as tabelas da página (tables[1:]) para capturar DRE,
+    # Balanço e DFC numa única passagem.
     label_values: dict[str, float] = {}
-    for table in tables[1:6]:
+    for table in tables[1:]:
         tds = [td for td in table.find_all("td") if not td.get("colspan")]
         i = 0
         while i + 2 < len(tds):
@@ -117,7 +145,9 @@ def fetch_financials(rut: str, params: dict, ano: str, mm: str, tipo: str = "C")
 
     result: dict[str, Optional[float]] = {
         "receita": None, "lucro_liq": None, "total_ativo": None,
-        "caixa": None, "_divida_cp": None, "_divida_lp": None,
+        "caixa": None,
+        "_divida_cp": None, "_divida_lp": None,
+        "_ebit": None, "_da": None, "_capex": None,
     }
 
     for label, campo in _LABEL_MAP.items():
@@ -125,14 +155,69 @@ def fetch_financials(rut: str, params: dict, ano: str, mm: str, tipo: str = "C")
             if label in label_values:
                 result[campo] = label_values[label]
 
-    # Calculate net debt: total_debt - cash
+    # Dívida líquida
     divida_total = (result.pop("_divida_cp") or 0) + (result.pop("_divida_lp") or 0)
     caixa = result.get("caixa") or 0
     result["divida_liq"] = (divida_total - caixa) if divida_total else None
 
+    # EBITDA = EBIT + D&A (ambos da DFC/DRE)
+    ebit = result.pop("_ebit") or 0
+    da   = result.pop("_da")   or 0
+    result["ebitda"] = (ebit + da) if (ebit or da) else None
+
+    # Capex — abs() porque DFC registra saídas como negativo
+    capex_raw = result.pop("_capex")
+    result["capex"] = abs(capex_raw) if capex_raw else None
+
     result["moeda"] = moeda
     result["_all_labels"] = label_values  # para cmf_demonstrativos
     return result
+
+
+_TIPOS = [("C", "consolidado"), ("I", "individual")]
+
+
+def _upsert_periodo(conn, rut: str, ticker: str, periodo: str,
+                    tipo_code: str, tipo_nome: str, data: dict) -> int:
+    """Persiste um período em cmf_financials e cmf_demonstrativos. Retorna 1."""
+    all_labels = data.pop("_all_labels", {})
+
+    row = {
+        "id":          make_id(rut, periodo, tipo_nome),
+        "rut_empresa": rut,
+        "ticker":      ticker,
+        "periodo":     periodo,
+        "tipo":        tipo_nome,
+        "moeda":       data.get("moeda"),
+        "receita":     data.get("receita"),
+        "ebitda":      data.get("ebitda"),
+        "lucro_liq":   data.get("lucro_liq"),
+        "total_ativo": data.get("total_ativo"),
+        "divida_liq":  data.get("divida_liq"),
+        "caixa":       data.get("caixa"),
+        "capex":       data.get("capex"),
+    }
+    upsert(conn, "cmf_financials", [row], conflict_col="id")
+
+    if all_labels:
+        moeda = data.get("moeda")
+        dem_rows = [
+            {
+                "id":          make_id(rut, periodo, tipo_nome, label),
+                "rut_empresa": rut,
+                "ticker":      ticker,
+                "periodo":     periodo,
+                "tipo":        tipo_nome,
+                "moeda":       moeda,
+                "conta":       label,
+                "valor":       valor,
+            }
+            for label, valor in all_labels.items()
+        ]
+        upsert(conn, "cmf_demonstrativos", dem_rows, conflict_col="id")
+
+    conn.commit()
+    return 1
 
 
 def main():
@@ -140,6 +225,8 @@ def main():
     parser.add_argument("--rut", help="Processar apenas este RUT")
     parser.add_argument("--ano", type=int, help="Ano (ex: 2024)")
     parser.add_argument("--trimestre", type=int, choices=[1, 2, 3, 4], help="Trimestre (1-4)")
+    parser.add_argument("--apenas-consolidado", action="store_true",
+                        help="Não busca demonstrativos individuais (tipo=I)")
     args = parser.parse_args()
 
     conn = get_db()
@@ -160,6 +247,7 @@ def main():
     if args.trimestre:
         trimestres_disponiveis = [f"{args.trimestre * 3:02d}"]
 
+    tipos = [("C", "consolidado")] if args.apenas_consolidado else _TIPOS
     total_inserted = 0
 
     for rut, info in watchlist.items():
@@ -174,61 +262,28 @@ def main():
         for ano in anos_disponiveis:
             for mm in trimestres_disponiveis:
                 periodo = f"{ano}-Q{int(mm) // 3}"
-                try:
-                    data = fetch_financials(rut, params, str(ano), mm)
-                except Exception as e:
-                    print(f"  ERRO {periodo}: {e}", file=sys.stderr)
+                for tipo_code, tipo_nome in tipos:
+                    try:
+                        data = fetch_financials(rut, params, str(ano), mm, tipo=tipo_code)
+                    except Exception as e:
+                        print(f"  ERRO {periodo} [{tipo_nome}]: {e}", file=sys.stderr)
+                        time.sleep(REQUEST_DELAY_S)
+                        continue
+
+                    skip_keys = {"moeda", "_all_labels"}
+                    if not data or all(v is None for k, v in data.items() if k not in skip_keys):
+                        time.sleep(REQUEST_DELAY_S)
+                        continue
+
+                    n_contas = len(data.get("_all_labels", {}))
+                    receita_str = f"receita={data.get('receita'):,.0f}" if data.get("receita") else "sem receita"
+                    ebitda_str  = f"  ebitda={data.get('ebitda'):,.0f}" if data.get("ebitda") else ""
+                    total_inserted += _upsert_periodo(
+                        conn, rut, ticker, periodo, tipo_code, tipo_nome, data
+                    )
+                    print(f"  {periodo} [{tipo_nome[:3]}]: {receita_str}{ebitda_str} {data.get('moeda') or ''} ({n_contas} contas)")
+
                     time.sleep(REQUEST_DELAY_S)
-                    continue
-
-                if not data or all(v is None for k, v in data.items() if k != "moeda"):
-                    time.sleep(REQUEST_DELAY_S)
-                    continue
-
-                all_labels = data.pop("_all_labels", {})
-                row = {
-                    "id": make_id(rut, periodo, "consolidado"),
-                    "rut_empresa": rut,
-                    "ticker": ticker,
-                    "periodo": periodo,
-                    "tipo": "consolidado",
-                    "moeda": data.get("moeda"),
-                    "receita": data.get("receita"),
-                    "ebitda": None,  # não disponível diretamente no portal
-                    "lucro_liq": data.get("lucro_liq"),
-                    "total_ativo": data.get("total_ativo"),
-                    "divida_liq": data.get("divida_liq"),
-                    "caixa": data.get("caixa"),
-                    "capex": None,  # requereria demonstração de fluxo de caixa
-                }
-                upsert(conn, "cmf_financials", [row], conflict_col="id")
-
-                # Armazena todos os rótulos IFRS em cmf_demonstrativos
-                moeda = data.get("moeda")
-                dem_rows = [
-                    {
-                        "id": make_id(rut, periodo, "consolidado", label),
-                        "rut_empresa": rut,
-                        "ticker": ticker,
-                        "periodo": periodo,
-                        "tipo": "consolidado",
-                        "moeda": moeda,
-                        "conta": label,
-                        "valor": valor,
-                    }
-                    for label, valor in all_labels.items()
-                ]
-                if dem_rows:
-                    upsert(conn, "cmf_demonstrativos", dem_rows, conflict_col="id")
-
-                conn.commit()
-                total_inserted += 1
-
-                receita_str = f"receita={data['receita']:,.0f}" if data.get("receita") else "sem receita"
-                n_contas = len(all_labels)
-                print(f"  {periodo}: {receita_str} {data.get('moeda') or ''} ({n_contas} contas)")
-
-                time.sleep(REQUEST_DELAY_S)
 
     conn.close()
     print(f"\nIngest financials concluído. {total_inserted} períodos inseridos/atualizados.")
