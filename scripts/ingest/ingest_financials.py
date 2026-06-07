@@ -4,12 +4,9 @@ Ingest de dados financeiros (IFRS) da CMF Chile — pestania=3.
 Endpoint: POST entidad.php?...&pestania=3
 Form: forma=F, mm (03/06/09/12), aa (ano), tipo (C=Consolidado/I=Individual), tipo_norma=IFRS
 
-Extrai linhas chave do balanço e DRE:
-  - Receita bruta (Ingresos de actividades ordinarias)
-  - Lucro líquido (Ganancia (pérdida) atribuible a propietarios de la controladora)
-  - Total ativos
-  - Caixa (Efectivo y equivalentes al efectivo)
-  - Dívida líquida = dívida total (CP + LP) - caixa
+Armazena:
+  cmf_financials     — 7 campos agregados (backward-compat com MCP e queries existentes)
+  cmf_demonstrativos — todos os rótulos IFRS como linhas (habilita DRE/balanço completo)
 
 Uso:
   python scripts/ingest/ingest_financials.py            # todos os trimestres disponíveis
@@ -134,6 +131,7 @@ def fetch_financials(rut: str, params: dict, ano: str, mm: str, tipo: str = "C")
     result["divida_liq"] = (divida_total - caixa) if divida_total else None
 
     result["moeda"] = moeda
+    result["_all_labels"] = label_values  # para cmf_demonstrativos
     return result
 
 
@@ -187,6 +185,7 @@ def main():
                     time.sleep(REQUEST_DELAY_S)
                     continue
 
+                all_labels = data.pop("_all_labels", {})
                 row = {
                     "id": make_id(rut, periodo, "consolidado"),
                     "rut_empresa": rut,
@@ -203,11 +202,31 @@ def main():
                     "capex": None,  # requereria demonstração de fluxo de caixa
                 }
                 upsert(conn, "cmf_financials", [row], conflict_col="id")
+
+                # Armazena todos os rótulos IFRS em cmf_demonstrativos
+                moeda = data.get("moeda")
+                dem_rows = [
+                    {
+                        "id": make_id(rut, periodo, "consolidado", label),
+                        "rut_empresa": rut,
+                        "ticker": ticker,
+                        "periodo": periodo,
+                        "tipo": "consolidado",
+                        "moeda": moeda,
+                        "conta": label,
+                        "valor": valor,
+                    }
+                    for label, valor in all_labels.items()
+                ]
+                if dem_rows:
+                    upsert(conn, "cmf_demonstrativos", dem_rows, conflict_col="id")
+
                 conn.commit()
                 total_inserted += 1
 
                 receita_str = f"receita={data['receita']:,.0f}" if data.get("receita") else "sem receita"
-                print(f"  {periodo}: {receita_str} {data.get('moeda') or ''}")
+                n_contas = len(all_labels)
+                print(f"  {periodo}: {receita_str} {data.get('moeda') or ''} ({n_contas} contas)")
 
                 time.sleep(REQUEST_DELAY_S)
 
