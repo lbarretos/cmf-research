@@ -26,8 +26,15 @@ def main():
     for f in migration_files:
         print(f"  Executando {f.name}...", end=" ")
         sql = f.read_text(encoding="utf-8")
-        conn.executescript(sql)
-        print("OK")
+        try:
+            conn.executescript(sql)
+            print("OK")
+        except Exception as e:
+            # ALTER TABLE ADD COLUMN lança erro se a coluna já existe — idempotente
+            if "duplicate column" in str(e).lower():
+                print("já existe (ok)")
+            else:
+                raise
 
     conn.execute("PRAGMA foreign_keys=ON")
     conn.commit()
