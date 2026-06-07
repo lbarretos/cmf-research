@@ -123,6 +123,8 @@ Os jobs só rodam se o Mac estiver ligado no horário. Os logs ficam em `logs/`.
 
 Após o `./setup.sh`, o MCP já está configurado no `~/.claude.json`. Reinicie o Claude Code para ativar.
 
+Em uma máquina nova com Claude Code instalado, você também pode rodar o comando `/install` diretamente no chat — ele guia todo o setup automaticamente.
+
 Para configurar manualmente:
 ```bash
 jq '.mcpServers["cmf-research"] = {
@@ -132,7 +134,21 @@ jq '.mcpServers["cmf-research"] = {
 }' ~/.claude.json > /tmp/tmp.json && mv /tmp/tmp.json ~/.claude.json
 ```
 
-Ferramentas disponíveis: `listar_empresas`, `buscar_documentos`, `ler_documento`, `buscar_texto`, `buscar_sancoes`, `buscar_transacoes`, `buscar_movimentacoes_acionarias`.
+**Ferramentas disponíveis no MCP:**
+
+| Ferramenta | O que faz |
+|---|---|
+| `listar_empresas` | Lista as empresas da watchlist |
+| `buscar_documentos` | Busca Hechos Esenciales por RUT, tipo ou categoria temática |
+| `ler_documento` | Lê o texto extraído de um PDF pelo ID |
+| `buscar_texto` | Busca full-text em PDFs extraídos (FTS5 ou LIKE) |
+| `buscar_sancoes` | Sanções regulatórias por empresa ou geral |
+| `buscar_transacoes` | Art. 20 insider trading por empresa |
+| `buscar_movimentacoes_acionarias` | Combina Art. 20 + Hechos accionários |
+| `buscar_financeiros` | Dados IFRS por empresa e período (receita, EBITDA, capex…) |
+| `list_tables` | Lista tabelas do banco com contagem de linhas |
+| `describe_table` | Descreve colunas e índices de uma tabela |
+| `query` | Executa SELECT arbitrário (somente leitura) |
 
 ---
 
@@ -143,47 +159,65 @@ data/                    # Banco SQLite local (no .gitignore — não vai pro Gi
   cmf_research.db
 logs/                    # Logs dos launchd jobs (no .gitignore)
 migrations/
-  sqlite/                # Migrations SQLite
+  sqlite/                # 12 migrations SQLite (idempotentes)
 scripts/
   ingest/
     ingest_hechos.py          # Hechos Esenciales (15 anos)
     ingest_art20.py           # Art. 20 insider trading
     ingest_sanciones.py       # Sanciones CMF
     ingest_actas.py           # Actas de Juntas
-    ingest_financials.py      # Dados financeiros IFRS
+    ingest_financials.py      # Dados financeiros IFRS (DRE+Balanço+DFC)
     extract_docs.py           # Extração de texto de PDFs
     extract_sanciones_monto.py # Valores de multa em UF
     seed_company.py           # Bootstrap de uma nova empresa
+    classify_hechos.py        # Classificação temática automática
     utils.py                  # Conexão SQLite, watchlist, upsert
   launchd/               # Templates de plist para macOS
   mcp/
-    cmf_mcp.py           # MCP server para Claude Code
+    cmf_mcp.py           # MCP server (11 ferramentas)
   preflight/
     check_cmf_portal.py  # Verifica acesso ao portal CMF
   migrate_neon_to_sqlite.py  # Migração Neon → SQLite
   setup_launchd.py       # Instala/remove launchd jobs
   run_migrations.py
   seed_companies.py
-setup.sh                 # Setup completo em um comando
-watchlist_cl.csv         # 91 empresas (RUT, ticker, setor)
+.claude/
+  commands/
+    install.md           # /install — setup guiado via Claude Code
+setup.sh                 # Setup completo em um comando (~10 min)
+watchlist_cl.csv         # 88+ empresas (RUT, ticker, setor)
 .env.example             # Template de configuração
-CLAUDE.md                # Referência técnica (schema, queries, endpoints)
+CLAUDE.md                # Referência técnica (schema, queries, endpoints CMF)
+TODOS.md                 # Backlog de melhorias
+tests/
+  test_mcp_tools.py      # 39 testes das 11 ferramentas MCP
 ```
 
 ## Schema do banco
 
+**Tabelas:**
+
 ```
-companies_cl      — watchlist (rut PK, ticker, nome_cmf, setor, status)
-company_aliases   — nomes alternativos para matching de sanções
-cmf_docs          — documentos (id, rut_empresa, fecha, tipo, descripcion,
-                                link_download, texto_extraido, extracao_falhou,
-                                categoria)  ← tema: dividendo|junta|m_a|...
-cmf_ingest_state  — data do último ingest por empresa (runs incrementais)
-cmf_sanciones     — sanções (entidade, fecha, tipo, monto_clp, monto_uf,
-                              rut_empresa_watchlist, es_watchlist)
-cmf_art20         — transações insider (comprador/vendedor, relação, ações, valor)
-cmf_financials    — dados IFRS (periodo, receita, lucro_liq, total_ativo,
-                                  divida_liq, caixa, capex)
+companies_cl        — watchlist (rut PK, ticker, nome_cmf, setor, status)
+company_aliases     — nomes alternativos para matching de sanções
+cmf_docs            — documentos (id, rut_empresa, fecha, tipo, descripcion,
+                                  link_download, texto_extraido, extracao_falhou,
+                                  categoria)  ← tema: dividendo|junta|m_a|...
+cmf_ingest_state    — data do último ingest por empresa (runs incrementais)
+cmf_sanciones       — sanções (entidade, fecha, tipo, monto_clp, monto_uf,
+                                rut_empresa_watchlist, es_watchlist)
+cmf_art20           — transações insider (comprador/vendedor, relação, ações, valor)
+cmf_financials      — dados IFRS agregados (periodo, receita, ebitda, lucro_liq,
+                                             total_ativo, divida_liq, caixa, capex)
+cmf_demonstrativos  — todos os rótulos IFRS linha a linha (DRE + Balanço + DFC)
+```
+
+**Views de pivô (leitura analítica):**
+
+```
+vw_dre_cl      — DRE por empresa/período: receita, ebit, da, ebitda, lucro_liq
+vw_balanco_cl  — Balanço: caixa, ativo_circ, total_ativo, divida_cp/lp, patrimônio
+vw_dfc_cl      — DFC: fcf_operacional, capex, fcf_livre, da
 ```
 
 ## Adicionar uma empresa
