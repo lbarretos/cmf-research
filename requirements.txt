@@ -1,4 +1,4 @@
-psycopg2-binary==2.9.12
+# Runtime
 httpx==0.27.0
 pdfplumber==0.11.4
 pandas==2.2.3
@@ -6,4 +6,7 @@ python-dotenv==1.2.2
 beautifulsoup4==4.12.3
 pdf2image==1.17.0
 pytesseract==0.3.13
-fpdf2==2.8.3
+mcp>=1.0.0
+
+# Apenas para migrate_neon_to_sqlite.py (migração one-shot do Neon)
+psycopg2-binary==2.9.12
