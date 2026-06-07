@@ -6,23 +6,12 @@ Itens abertos com contexto. Para tasks imediatas use GitHub Issues ou o plano de
 
 ## Alta prioridade
 
-### EBITDA via demonstração de fluxo de caixa
-- **Por quê:** `cmf_financials.ebitda` é sempre NULL. O portal CMF expõe a DFC (pestania=3,
-  tipo_norma=IFRS, forma=F com mm=12) que contém depreciação e amortização. EBITDA = EBIT + D&A.
-- **Complexidade:** média — requer novo POST para `pestania=3` com dados de fluxo, parse de
-  "depreciación y amortización" e cálculo EBIT a partir de `cmf_demonstrativos`.
-- **Impacto:** desbloqueia comparação de margens EBITDA entre empresas.
-
-### Capex via DFC
-- **Por quê:** `cmf_financials.capex` é sempre NULL. A DFC contém
-  "Compras de propiedades, plantas y equipos" (CapEx saída) e "Ventas de propiedades..." (CapEx entrada).
-- **Complexidade:** baixa — mesma chamada da DFC acima; adicionar label ao `_LABEL_MAP`.
-- **Impacto:** análise de ciclo de capital e free cash flow.
-
-### Demonstrativos individuais (tipo=I)
-- **Por quê:** `ingest_financials.py` só busca `tipo=C` (consolidado). Empresas com subsidiárias
-  relevantes têm demonstrativos individuais diferentes — útil para holding analysis.
-- **Complexidade:** baixa — adicionar loop `for tipo in ["C", "I"]` e salvar com `tipo='individual'`.
+~~### EBITDA via demonstração de fluxo de caixa~~  
+~~### Capex via DFC~~  
+~~### Demonstrativos individuais (tipo=I)~~  
+**✅ Concluído** (commit `20c60a2`): `ingest_financials.py` agora coleta DRE+Balanço+DFC em passe
+único (`tables[1:]`), deriva EBITDA = EBIT + D&A, capex = abs(PP&E), e itera tipo C+I.
+Migration `012_update_views.sql` cria `vw_dfc_cl` e reconstrói `vw_dre_cl` com `da`/`ebitda`.
 
 ---
 
