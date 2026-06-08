@@ -99,11 +99,19 @@ def _make_conn() -> sqlite3.Connection:
     conn.execute(
         """INSERT OR IGNORE INTO cmf_art20
            (id,rut_empresa,ticker,tipo_persona,rut_sujeto,nome_sujeto,relacion,
-            fecha_transacao,tipo_transacao,tipo_valor,nemotecnico,num_acciones,monto_transacao,en_bolsa)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            fecha_transacao,tipo_transacao,tipo_valor,nemotecnico,num_acciones,monto_transacao,en_bolsa,
+            categoria)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         ("art001", FIXTURE_RUT, "LATAM", "persona_natural",
          "12.345.678-9", "Juan Pérez", "D", "2024-02-15", "A", "Acciones",
-         "LATAM", 10_000, 50_000_000, 1),
+         "LATAM", 10_000, 50_000_000, 1, "compra_diretoria"),
+    )
+    conn.execute(
+        """INSERT OR IGNORE INTO cmf_demonstrativos
+           (id,rut_empresa,ticker,periodo,tipo,moeda,conta,valor)
+           VALUES (?,?,?,?,?,?,?,?)""",
+        ("dem001", FIXTURE_RUT, "LATAM", "2024-Q4", "consolidado", "USD",
+         "ingresos de actividades ordinarias", 5_000_000),
     )
     conn.commit()
     return conn
@@ -182,12 +190,12 @@ class TestLerDocumento:
 
 class TestBuscarTexto:
     def test_fallback_like(self):
-        result = cmf_mcp.buscar_texto(FIXTURE_RUT, "dividendos")
+        result = cmf_mcp.buscar_texto("dividendos", FIXTURE_RUT)
         assert "doc001" in result
         assert "[LIKE]" in result
 
     def test_sem_resultado(self):
-        result = cmf_mcp.buscar_texto(FIXTURE_RUT, "xyzinexistente")
+        result = cmf_mcp.buscar_texto("xyzinexistente", FIXTURE_RUT)
         assert "Nenhum documento" in result
 
     def test_fts5_ativo(self, monkeypatch):
@@ -199,8 +207,18 @@ class TestBuscarTexto:
             return []
 
         monkeypatch.setattr(cmf_mcp, "_sql", spy_sql)
-        cmf_mcp.buscar_texto(FIXTURE_RUT, "dividendos")
+        cmf_mcp.buscar_texto("dividendos", FIXTURE_RUT)
         assert any("MATCH" in q for q in called_with)
+
+    def test_cross_empresa_sem_rut(self):
+        # Busca sem RUT deve encontrar doc001 (de LATAM) pelo texto
+        result = cmf_mcp.buscar_texto("dividendos")
+        assert "doc001" in result
+        assert "todas as empresas" in result
+
+    def test_cross_empresa_sem_resultado(self):
+        result = cmf_mcp.buscar_texto("xyzinexistente")
+        assert "todas as empresas" in result
 
 
 class TestBuscarSancoes:
@@ -331,3 +349,49 @@ class TestQuery:
     def test_limit_informado_no_resultado(self):
         result = cmf_mcp.query("SELECT ticker FROM companies_cl", limit=1)
         assert "(1 linhas)" in result
+
+
+class TestBuscarSerieFinanceira:
+    def test_campo_financials_direto(self):
+        # 'receita' é campo de cmf_financials
+        result = cmf_mcp.buscar_serie_financeira(FIXTURE_RUT, "receita")
+        assert "2024-Q4" in result
+        assert "5,000,000" in result
+
+    def test_label_demonstrativos(self):
+        # Rótulo IFRS exato em cmf_demonstrativos
+        result = cmf_mcp.buscar_serie_financeira(
+            FIXTURE_RUT, "ingresos de actividades ordinarias"
+        )
+        assert "2024-Q4" in result
+        assert "5,000,000" in result
+
+    def test_filtro_desde_ate(self):
+        result = cmf_mcp.buscar_serie_financeira(
+            FIXTURE_RUT, "receita", desde="2024-Q1", ate="2024-Q4"
+        )
+        assert "2024-Q4" in result
+
+    def test_sem_dados(self):
+        result = cmf_mcp.buscar_serie_financeira("00.000.000-0", "receita")
+        assert "Nenhum dado" in result
+
+    def test_conta_inexistente(self):
+        result = cmf_mcp.buscar_serie_financeira(FIXTURE_RUT, "conta_que_nao_existe_xyz")
+        assert "Nenhum dado" in result
+
+
+class TestBuscarTransacoesCategoria:
+    def test_filtro_categoria_compra_diretoria(self):
+        result = cmf_mcp.buscar_transacoes(FIXTURE_RUT, categoria="compra_diretoria")
+        assert "Juan Pérez" in result
+        assert "compra_diretoria" in result
+
+    def test_filtro_categoria_sem_resultado(self):
+        result = cmf_mcp.buscar_transacoes(FIXTURE_RUT, categoria="venda_majoritario")
+        assert "Nenhuma transação" in result
+
+    def test_categoria_exibida_na_listagem(self):
+        # categoria deve aparecer na linha de saída do buscar_transacoes
+        result = cmf_mcp.buscar_transacoes(FIXTURE_RUT)
+        assert "compra_diretoria" in result

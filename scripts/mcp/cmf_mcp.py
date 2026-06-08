@@ -2,17 +2,18 @@
 MCP Server — CMF Research Database (SQLite local)
 
 Ferramentas disponíveis:
-  listar_empresas()                        → empresas na watchlist
-  buscar_documentos(rut, desde, ate, tipo) → hechos esenciales com metadados
-  ler_documento(doc_id)                    → texto extraído de um doc específico
-  buscar_texto(rut, termo)                 → full-text search no texto extraído (FTS5)
-  buscar_sancoes(rut)                      → sanções CMF de uma empresa
-  buscar_transacoes(rut, desde, ate, tipo) → transações Art. 20 (insider trading)
-  buscar_movimentacoes_acionarias(rut)     → Art. 20 + Hechos Esenciales combinados
-  buscar_financeiros(rut, periodo)         → dados financeiros IFRS por empresa/período
-  list_tables()                            → lista tabelas do banco com contagem de linhas
-  describe_table(table)                    → colunas e tipos de uma tabela
-  query(sql, limit)                        → executa SELECT ad-hoc (somente leitura)
+  listar_empresas()                              → empresas na watchlist
+  buscar_documentos(rut, desde, ate, tipo)       → hechos esenciales com metadados
+  ler_documento(doc_id)                          → texto extraído de um doc específico
+  buscar_texto(termo, rut?)                      → full-text search; sem rut = todas empresas
+  buscar_sancoes(rut)                            → sanções CMF de uma empresa
+  buscar_transacoes(rut, desde, ate, tipo, cat)  → transações Art. 20 (insider trading)
+  buscar_movimentacoes_acionarias(rut)           → Art. 20 + Hechos Esenciales combinados
+  buscar_financeiros(rut, periodo)               → dados financeiros IFRS por empresa/período
+  buscar_serie_financeira(rut, conta, ...)       → série temporal de um campo financeiro
+  list_tables()                                  → lista tabelas do banco com contagem de linhas
+  describe_table(table)                          → colunas e tipos de uma tabela
+  query(sql, limit)                              → executa SELECT ad-hoc (somente leitura)
 """
 import re
 import sqlite3
@@ -162,57 +163,98 @@ def _fts5_available() -> bool:
 
 
 @mcp.tool()
-def buscar_texto(rut: str, termo: str, limit: int = 10) -> str:
+def buscar_texto(termo: str, rut: str = "", limit: int = 10) -> str:
     """
-    Busca um termo no texto extraído dos documentos de uma empresa.
-    Usa FTS5 (rápido) se disponível, caso contrário cai para LIKE (O(n)).
+    Busca um termo no texto extraído dos documentos.
+    Usa FTS5 (rápido) se disponível, caso contrário usa LIKE (O(n)).
     Parâmetros:
-      rut   — RUT da empresa (ex: 89.862.200-2)
-      termo — palavra ou frase a buscar (ex: 'dividendo' ou '"junta ordinaria"')
+      termo — palavra ou frase (ex: 'dividendo' ou '"junta ordinaria"')
+      rut   — RUT da empresa (ex: 89.862.200-2); se omitido busca em todas as empresas
       limit — máximo de resultados (padrão: 10)
     """
     lim = int(limit)
+    cross = not rut  # sem rut = busca cross-empresa
+
     if _fts5_available():
-        rows = _sql(
-            f"""
-            SELECT c.id, c.fecha, c.tipo, c.descripcion,
-                   snippet(cmf_docs_fts, 0, '>>>', '<<<', '...', 20) AS preview
-            FROM cmf_docs_fts fts
-            JOIN cmf_docs c ON c.rowid = fts.rowid
-            WHERE cmf_docs_fts MATCH ?
-              AND c.rut_empresa = ?
-            ORDER BY rank
-            LIMIT {lim}
-            """,
-            [termo, rut],
-        )
+        if cross:
+            rows = _sql(
+                f"""
+                SELECT c.id, c.rut_empresa, co.ticker, co.nome_cmf,
+                       c.fecha, c.tipo, c.descripcion,
+                       snippet(cmf_docs_fts, 0, '>>>', '<<<', '...', 20) AS preview
+                FROM cmf_docs_fts fts
+                JOIN cmf_docs c ON c.rowid = fts.rowid
+                JOIN companies_cl co ON co.rut = c.rut_empresa
+                WHERE cmf_docs_fts MATCH ?
+                ORDER BY rank
+                LIMIT {lim}
+                """,
+                [termo],
+            )
+        else:
+            rows = _sql(
+                f"""
+                SELECT c.id, c.rut_empresa, '' AS ticker, '' AS nome_cmf,
+                       c.fecha, c.tipo, c.descripcion,
+                       snippet(cmf_docs_fts, 0, '>>>', '<<<', '...', 20) AS preview
+                FROM cmf_docs_fts fts
+                JOIN cmf_docs c ON c.rowid = fts.rowid
+                WHERE cmf_docs_fts MATCH ?
+                  AND c.rut_empresa = ?
+                ORDER BY rank
+                LIMIT {lim}
+                """,
+                [termo, rut],
+            )
         motor = "FTS5"
     else:
-        rows = _sql(
-            f"""
-            SELECT id, fecha, tipo, descripcion,
-                   substr(texto_extraido, 1, 500) AS preview
-            FROM cmf_docs
-            WHERE rut_empresa = ?
-              AND lower(texto_extraido) LIKE lower(?)
-            ORDER BY fecha DESC
-            LIMIT {lim}
-            """,
-            [rut, f"%{termo}%"],
-        )
+        if cross:
+            rows = _sql(
+                f"""
+                SELECT d.id, d.rut_empresa, c.ticker, c.nome_cmf,
+                       d.fecha, d.tipo, d.descripcion,
+                       substr(d.texto_extraido, 1, 500) AS preview
+                FROM cmf_docs d
+                JOIN companies_cl c ON c.rut = d.rut_empresa
+                WHERE d.texto_extraido IS NOT NULL
+                  AND lower(d.texto_extraido) LIKE lower(?)
+                ORDER BY d.fecha DESC
+                LIMIT {lim}
+                """,
+                [f"%{termo}%"],
+            )
+        else:
+            rows = _sql(
+                f"""
+                SELECT id, rut_empresa, '' AS ticker, '' AS nome_cmf,
+                       fecha, tipo, descripcion,
+                       substr(texto_extraido, 1, 500) AS preview
+                FROM cmf_docs
+                WHERE rut_empresa = ?
+                  AND lower(texto_extraido) LIKE lower(?)
+                ORDER BY fecha DESC
+                LIMIT {lim}
+                """,
+                [rut, f"%{termo}%"],
+            )
         motor = "LIKE"
 
     if not rows:
-        return f"Nenhum documento com '{termo}' encontrado para RUT {rut}."
+        scope = "todas as empresas" if cross else f"RUT {rut}"
+        return f"Nenhum documento com '{termo}' encontrado em {scope}."
+
     lines = []
     for r in rows:
-        lines.append(f"[{r['fecha']}] {r['tipo']} — {r['descripcion'][:60]}")
-        lines.append(f"  id={r['id']}")
+        empresa = f"[{r['ticker']}] " if r.get("ticker") else ""
+        lines.append(f"[{r['fecha']}] {empresa}{r['tipo']} — {r['descripcion'][:60]}")
+        lines.append(f"  id={r['id']}  rut={r['rut_empresa']}")
         if r.get("preview"):
             snippet = r["preview"].replace("\n", " ")
             lines.append(f"  ...{snippet[:200]}...")
         lines.append("")
-    return f"{len(rows)} documento(s) com '{termo}' [{motor}]:\n\n" + "\n".join(lines)
+
+    scope = "todas as empresas" if cross else f"RUT {rut}"
+    return f"{len(rows)} documento(s) com '{termo}' em {scope} [{motor}]:\n\n" + "\n".join(lines)
 
 
 @mcp.tool()
@@ -287,30 +329,39 @@ def buscar_transacoes(
     desde: str = "2020-01-01",
     ate: str = "2099-12-31",
     tipo: str = "",
+    categoria: str = "",
     limit: int = 50,
 ) -> str:
     """
     Retorna transações Art. 20 (insider trading) de uma empresa.
     Parâmetros:
-      rut   — RUT da empresa (ex: 93.007.000-9)
-      desde — data inicial YYYY-MM-DD (padrão: 2020-01-01)
-      ate   — data final YYYY-MM-DD
-      tipo  — 'E' (venda/Enajenación) ou 'A' (compra/Adquisición); vazio = todos
-      limit — máximo de resultados (padrão: 50)
-    Relações comuns: D=Director, G=Gerente, AM=Accionista Mayoritario, C=Cónyuge
+      rut       — RUT da empresa (ex: 93.007.000-9)
+      desde     — data inicial YYYY-MM-DD (padrão: 2020-01-01)
+      ate       — data final YYYY-MM-DD
+      tipo      — 'E' (venda) ou 'A' (compra); vazio = todos
+      categoria — compra_diretoria | venda_diretoria | compra_majoritario |
+                  venda_majoritario | outro; vazio = todos
+      limit     — máximo de resultados (padrão: 50)
+    Relações: D=Director, G=Gerente, AM=Accionista Mayoritario, C=Cónyuge, EDI=Entidad
     """
-    tipo_filter = "AND tipo_transacao = ?" if tipo else ""
-    params = [rut, desde, ate] if not tipo else [rut, desde, ate, tipo]
+    extra_filters = []
+    params: list = [rut, desde, ate]
+    if tipo:
+        extra_filters.append("AND tipo_transacao = ?")
+        params.append(tipo)
+    if categoria:
+        extra_filters.append("AND categoria = ?")
+        params.append(categoria)
     params.append(int(limit))
     rows = _sql(
         f"""
         SELECT fecha_transacao, tipo_transacao, nome_sujeto, rut_sujeto,
                relacion, nemotecnico, num_acciones, precio_unitario,
-               monto_transacao, en_bolsa, observaciones
+               monto_transacao, en_bolsa, observaciones, categoria
         FROM cmf_art20
         WHERE rut_empresa = ?
           AND fecha_transacao BETWEEN ? AND ?
-          {tipo_filter}
+          {' '.join(extra_filters)}
         ORDER BY fecha_transacao DESC
         LIMIT ?
         """,
@@ -325,9 +376,10 @@ def buscar_transacoes(
         tipo_label = TIPO_LABEL.get(r["tipo_transacao"], r["tipo_transacao"])
         acciones = f"{int(r['num_acciones']):,}" if r.get("num_acciones") else "—"
         monto = f"CLP {int(r['monto_transacao']):,}" if r.get("monto_transacao") else "—"
+        cat = f" [{r['categoria']}]" if r.get("categoria") else ""
         lines.append(
             f"[{r['fecha_transacao']}] {tipo_label:6} {r['relacion'] or '?':4} "
-            f"{(r['nome_sujeto'] or '')[:35]:35} {r['nemotecnico'] or '':8} {acciones:>12} ações  {monto}"
+            f"{(r['nome_sujeto'] or '')[:35]:35} {r['nemotecnico'] or '':8} {acciones:>12} ações  {monto}{cat}"
         )
         if r.get("observaciones"):
             lines.append(f"  obs: {r['observaciones'][:120]}")
@@ -470,6 +522,107 @@ def buscar_financeiros(rut: str, periodo: str = "") -> str:
 
     header = f"Dados financeiros para RUT {rut} ({len(rows)} período(s)):"
     return header + "\n" + "─" * 55 + "\n".join(lines)
+
+
+# Campos disponíveis diretamente em cmf_financials (pivotados)
+_FINANCIALS_FIELDS = frozenset(
+    ("receita", "ebitda", "lucro_liq", "total_ativo", "divida_liq", "caixa", "capex")
+)
+
+
+@mcp.tool()
+def buscar_serie_financeira(
+    rut: str,
+    conta: str,
+    desde: str = "",
+    ate: str = "",
+    tipo: str = "consolidado",
+) -> str:
+    """
+    Retorna série temporal de um campo financeiro ou rótulo IFRS para uma empresa.
+    Parâmetros:
+      rut   — RUT da empresa (ex: 93.007.000-9)
+      conta — campo de cmf_financials (receita | ebitda | lucro_liq | total_ativo |
+              divida_liq | caixa | capex) OU rótulo IFRS de cmf_demonstrativos
+              (ex: 'ingresos de actividades ordinarias')
+      desde — período inicial no formato 'YYYY-QN' (ex: '2022-Q1'); opcional
+      ate   — período final (ex: '2024-Q4'); opcional
+      tipo  — 'consolidado' (padrão) ou 'individual'
+    """
+    conta_norm = conta.strip().lower()
+    period_filters = []
+    params: list = [rut, tipo]
+    if desde:
+        period_filters.append("AND periodo >= ?")
+        params.append(desde)
+    if ate:
+        period_filters.append("AND periodo <= ?")
+        params.append(ate)
+    pf = " ".join(period_filters)
+
+    if conta_norm in _FINANCIALS_FIELDS:
+        # Consulta direta a cmf_financials (campo já pivotado)
+        rows = _sql(
+            f"""
+            SELECT periodo, tipo, {conta_norm} AS valor, moeda
+            FROM cmf_financials
+            WHERE rut_empresa = ? AND tipo = ?
+              {pf}
+            ORDER BY periodo
+            """,
+            params,
+        )
+        fonte = "cmf_financials"
+        label = conta_norm
+    else:
+        # Busca rótulo IFRS em cmf_demonstrativos (match exato primeiro, LIKE fallback)
+        params_exact = params + [conta_norm]
+        rows = _sql(
+            f"""
+            SELECT periodo, tipo, conta AS label, valor, moeda
+            FROM cmf_demonstrativos
+            WHERE rut_empresa = ? AND tipo = ?
+              AND lower(conta) = ?
+              {pf}
+            ORDER BY periodo
+            """,
+            params_exact,
+        )
+        if not rows:
+            params_like = params + [f"%{conta_norm}%"]
+            rows = _sql(
+                f"""
+                SELECT periodo, tipo, conta AS label, valor, moeda
+                FROM cmf_demonstrativos
+                WHERE rut_empresa = ? AND tipo = ?
+                  AND lower(conta) LIKE ?
+                  {pf}
+                ORDER BY periodo
+                """,
+                params_like,
+            )
+        fonte = "cmf_demonstrativos"
+        label = rows[0].get("label", conta) if rows else conta
+
+    if not rows:
+        return f"Nenhum dado para '{conta}' / RUT {rut} ({tipo})."
+
+    def fmt(v):
+        if v is None:
+            return "—"
+        try:
+            return f"{float(v):>14,.0f}"
+        except (TypeError, ValueError):
+            return str(v)
+
+    moeda = rows[0].get("moeda") or "?"
+    header = f"Série: {label}  |  RUT {rut}  |  {tipo}  |  moeda: {moeda} (milhares)  [fonte: {fonte}]"
+    sep = "─" * len(header)
+    lines = [header, sep]
+    for r in rows:
+        lines.append(f"  {r['periodo']}   {fmt(r['valor'])}")
+
+    return "\n".join(lines)
 
 
 @mcp.tool()

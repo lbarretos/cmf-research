@@ -17,6 +17,7 @@ from bs4 import BeautifulSoup
 
 sys.path.insert(0, str(Path(__file__).parent))
 from utils import get_db, load_watchlist, make_id, upsert
+from classify_art20 import classify_transacao
 
 CMF_BASE = "https://www.cmfchile.cl"
 ART20_URL = CMF_BASE + "/institucional/inc/tra/art_20.php"
@@ -216,6 +217,9 @@ def main():
                         row[k] = float(v)
                     else:
                         row[k] = v
+                row["categoria"] = classify_transacao(
+                    row.get("tipo_transacao"), row.get("relacion")
+                )
                 rows.append(row)
             upsert(conn, "cmf_art20", rows, conflict_col="id")
             total_inseridos += len(rows)
