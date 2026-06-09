@@ -17,26 +17,18 @@ Migration `012_update_views.sql` cria `vw_dfc_cl` e reconstrói `vw_dre_cl` com 
 
 ## Média prioridade
 
-### Busca cross-empresa (buscar_texto sem RUT)
-- **Por quê:** hoje `buscar_texto` exige RUT. Busca por tema (ex: "litio") em todas as empresas
-  seria útil para pesquisa de setor.
-- **Implementação:** aceitar `rut=""` e omitir o filtro `c.rut_empresa = ?` na query FTS5.
-  Retornar os top-N com empresa identificada.
-
-### Série histórica de financeiros via `vw_dre_cl`
-- **Por quê:** análise de crescimento de receita precisa de séries de 8-10 trimestres por empresa.
-- **Implementação:** expor ferramenta MCP `buscar_serie_financeira(rut, conta, desde, ate)` que
-  retorna os valores de `cmf_demonstrativos` ordenados por período.
+~~### Busca cross-empresa (buscar_texto sem RUT)~~
+~~### Série histórica de financeiros via `vw_dre_cl`~~
+~~### Categorias automáticas para Art. 20~~
+**✅ Concluído** (commit `4132c5f`): `buscar_texto` aceita `rut=""` (cross-empresa com ticker nos resultados);
+`buscar_serie_financeira` exposta como ferramenta MCP (campos cmf_financials + rótulos IFRS de cmf_demonstrativos);
+`classify_art20.py` + migration 013 + auto-classificação no ingest; `buscar_transacoes` com filtro `categoria`.
 
 ### Webhook / alerta de novos Hechos
 - **Por quê:** o ingest roda via launchd às 09:00, mas não notifica sobre novos documentos relevantes.
 - **Implementação:** após ingest, comparar com última execução e enviar push notification via
   macOS `osascript` ou webhook para Slack se novos documentos forem inseridos para empresas
   marcadas como "MONITORADA" na watchlist.
-
-### Categorias automáticas para Art. 20
-- **Por quê:** `cmf_docs` tem `categoria` mas `cmf_art20` não tem tipagem além de `tipo_transacao`.
-  Classificar como "compra relevante" (>5% PL), "venda de diretor", etc. facilitaria alertas.
 
 ---
 
