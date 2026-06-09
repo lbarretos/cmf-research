@@ -24,7 +24,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 sys.path.insert(0, str(Path(__file__).parent))
-from utils import get_db, load_watchlist, make_id, upsert
+from utils import get_db, load_watchlist, make_id, upsert, http_get
 from ingest_hechos import get_entity_params, HEADERS, ENTITY_URL, CMF_BASE
 
 REQUEST_DELAY_S = 1.5
@@ -63,7 +63,7 @@ def fetch_acta(rut: str, pestania: str, tipo_junta: str) -> Optional[dict]:
         "tipo_documento": "A",
     })
 
-    r = httpx.get(url, headers=HEADERS, timeout=20, follow_redirects=True)
+    r = http_get(url, headers=HEADERS, timeout=20)
     soup = BeautifulSoup(r.text, "html.parser")
 
     link = soup.find("a", href=lambda h: h and "ver_sgd" in h)

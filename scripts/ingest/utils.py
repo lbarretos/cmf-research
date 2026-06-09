@@ -1,5 +1,5 @@
 """
-Helpers compartilhados: conexão SQLite e carregamento da watchlist.
+Helpers compartilhados: conexão SQLite, carregamento da watchlist e HTTP com retry.
 """
 import csv
 import hashlib
@@ -7,9 +7,11 @@ import os
 import re
 import sqlite3
 import sys
+import time
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
+import httpx
 from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).parents[2] / ".env")
@@ -55,6 +57,7 @@ def load_watchlist(skip_pending: bool = True) -> Dict:
                 "nome_cmf": row["nome_cmf"],
                 "setor":    row["setor"],
                 "status":   status,
+                "country":  (row.get("country") or "CL").strip() or "CL",
             }
     return watchlist
 
@@ -121,3 +124,71 @@ def make_id(*parts) -> str:
     """Gera ID determinístico (MD5[:16]) a partir de campos do registro."""
     raw = "||".join(str(p) for p in parts)
     return hashlib.md5(raw.encode()).hexdigest()[:16]
+
+
+# ── HTTP com retry exponencial ────────────────────────────────────────────────
+
+_RETRY_STATUSES = {429, 503, 502}
+_RETRY_DELAYS   = (1.0, 2.0, 4.0)   # 3 tentativas após falha inicial
+
+
+def http_get(
+    url: str,
+    params=None,
+    headers=None,
+    timeout: int = 30,
+) -> httpx.Response:
+    """GET com retry exponencial em 429/503/502 ou erro de conexão."""
+    last_exc: Optional[Exception] = None
+    for attempt, delay in enumerate([0.0, *_RETRY_DELAYS]):
+        if delay:
+            print(
+                f"  CMF rate-limit/indisponível (tentativa {attempt}/3) "
+                f"— aguardando {delay:.0f}s...",
+                file=sys.stderr,
+            )
+            time.sleep(delay)
+        try:
+            r = httpx.get(
+                url, params=params, headers=headers,
+                timeout=timeout, follow_redirects=True,
+            )
+            if r.status_code not in _RETRY_STATUSES:
+                return r
+            last_exc = None  # vai tentar novamente
+        except (httpx.ConnectError, httpx.TimeoutException, httpx.RemoteProtocolError) as e:
+            last_exc = e
+    if last_exc:
+        raise last_exc
+    return r  # type: ignore[return-value]  — r definida na última iteração
+
+
+def http_post(
+    url: str,
+    data=None,
+    headers=None,
+    timeout: int = 30,
+) -> httpx.Response:
+    """POST com retry exponencial em 429/503/502 ou erro de conexão."""
+    last_exc: Optional[Exception] = None
+    for attempt, delay in enumerate([0.0, *_RETRY_DELAYS]):
+        if delay:
+            print(
+                f"  CMF rate-limit/indisponível (tentativa {attempt}/3) "
+                f"— aguardando {delay:.0f}s...",
+                file=sys.stderr,
+            )
+            time.sleep(delay)
+        try:
+            r = httpx.post(
+                url, data=data, headers=headers,
+                timeout=timeout, follow_redirects=True,
+            )
+            if r.status_code not in _RETRY_STATUSES:
+                return r
+            last_exc = None
+        except (httpx.ConnectError, httpx.TimeoutException, httpx.RemoteProtocolError) as e:
+            last_exc = e
+    if last_exc:
+        raise last_exc
+    return r  # type: ignore[return-value]

@@ -56,9 +56,11 @@ Migration `012_update_views.sql` cria `vw_dfc_cl` e reconstrói `vw_dre_cl` com 
 
 ## Débito técnico
 
-| Item | Arquivo | Nota |
-|------|---------|------|
-| `buscar_sancoes` usa try/except amplo p/ `company_aliases` | `cmf_mcp.py:194` | Refatorar para checar existência da tabela antes do UNION |
-| `_LABEL_MAP` em `ingest_financials.py` cobre ~12 rótulos | `ingest_financials.py:41` | Expandir com variantes observadas em empresas de energia/mineração |
-| Sem rate limiting global no ingest | todos os ingest scripts | Adicionar back-pressure quando CMF retorna 429 |
-| `watchlist_cl.csv` sem coluna `country` | `watchlist_cl.csv` | Preparação para eventual expansão para Argentina/Colombia |
+~~| `buscar_sancoes` usa try/except amplo p/ `company_aliases` | `cmf_mcp.py:194` | Refatorar para checar existência da tabela antes do UNION |~~  
+~~| `_LABEL_MAP` em `ingest_financials.py` cobre ~12 rótulos | `ingest_financials.py:41` | Expandir com variantes observadas em empresas de energia/mineração |~~  
+~~| Sem rate limiting global no ingest | todos os ingest scripts | Adicionar back-pressure quando CMF retorna 429 |~~  
+~~| `watchlist_cl.csv` sem coluna `country` | `watchlist_cl.csv` | Preparação para eventual expansão para Argentina/Colombia |~~  
+**✅ Todos os débitos técnicos resolvidos** (commit pendente): DT1 — `_table_exists()` em `cmf_mcp.py`;
+DT2 — `_LABEL_MAP` expandido de ~12 para ~40 entradas (energia/mineração/IFRS 16);
+DT3 — `http_get`/`http_post` com retry exponencial em `utils.py`, aplicados nos 5 ingest scripts;
+DT4 — coluna `country` em `companies_cl` (migration 014), `watchlist_cl.csv`, `load_watchlist()`, `seed_companies.py` e `seed_company.py`.

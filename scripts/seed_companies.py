@@ -20,19 +20,21 @@ def main():
             info["nome_cmf"],
             info["setor"],
             info.get("status", "ATIVO"),
+            info.get("country", "CL"),
         ))
 
     cur = conn.cursor()
-    for rut, ticker, nome, setor, status in rows:
+    for rut, ticker, nome, setor, status, country in rows:
         cur.execute(
-            """INSERT INTO companies_cl (rut, ticker, nome_cmf, setor, status)
-               VALUES (?, ?, ?, ?, ?)
+            """INSERT INTO companies_cl (rut, ticker, nome_cmf, setor, status, country)
+               VALUES (?, ?, ?, ?, ?, ?)
                ON CONFLICT (rut) DO UPDATE SET
                  ticker   = excluded.ticker,
                  nome_cmf = excluded.nome_cmf,
                  setor    = excluded.setor,
-                 status   = excluded.status""",
-            (rut, ticker, nome, setor, status),
+                 status   = excluded.status,
+                 country  = excluded.country""",
+            (rut, ticker, nome, setor, status, country),
         )
         print(f"  {ticker} ({rut})")
     cur.close()

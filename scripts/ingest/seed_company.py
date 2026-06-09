@@ -108,13 +108,14 @@ def get_entity_params(rut: str):
 
 # ── Steps ─────────────────────────────────────────────────────────────────────
 
-def step_upsert_company(rut, ticker, nome, setor):
+def step_upsert_company(rut, ticker, nome, setor, country="CL"):
     sql_exec(
-        "INSERT INTO companies_cl (rut, ticker, nome_cmf, setor, status) "
-        "VALUES ($1,$2,$3,$4,'ATIVO') "
+        "INSERT INTO companies_cl (rut, ticker, nome_cmf, setor, status, country) "
+        "VALUES ($1,$2,$3,$4,'ATIVO',$5) "
         "ON CONFLICT (rut) DO UPDATE SET ticker=excluded.ticker, "
-        "nome_cmf=excluded.nome_cmf, setor=excluded.setor, status=excluded.status",
-        [rut, ticker, nome, setor],
+        "nome_cmf=excluded.nome_cmf, setor=excluded.setor, status=excluded.status, "
+        "country=excluded.country",
+        [rut, ticker, nome, setor, country],
     )
     print(f"[1/4] companies_cl: {ticker} ({rut}) upsertada")
 

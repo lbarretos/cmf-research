@@ -162,6 +162,15 @@ def _fts5_available() -> bool:
     return bool(rows)
 
 
+def _table_exists(table: str) -> bool:
+    """Verifica se uma tabela existe no banco."""
+    rows = _sql(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+        [table],
+    )
+    return bool(rows)
+
+
 @mcp.tool()
 def buscar_texto(termo: str, rut: str = "", limit: int = 10) -> str:
     """
@@ -265,7 +274,7 @@ def buscar_sancoes(rut: str = "") -> str:
     Sem rut, retorna as 30 sanções mais recentes.
     """
     if rut:
-        try:
+        if _table_exists("company_aliases"):
             rows = _sql(
                 """
                 SELECT s.fecha_sancion, s.tipo_sancion, s.monto_uf, s.monto_clp,
@@ -286,7 +295,7 @@ def buscar_sancoes(rut: str = "") -> str:
                 [rut, rut],
             )
             header = f"Sanções para RUT {rut} (holding + subsidiárias):"
-        except Exception:
+        else:
             rows = _sql(
                 """
                 SELECT fecha_sancion, tipo_sancion, monto_uf, monto_clp,

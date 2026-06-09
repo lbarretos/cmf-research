@@ -33,7 +33,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 sys.path.insert(0, str(Path(__file__).parent))
-from utils import get_db, load_watchlist, make_id, upsert
+from utils import get_db, load_watchlist, make_id, upsert, http_post
 from ingest_hechos import get_entity_params, HEADERS, ENTITY_URL
 
 REQUEST_DELAY_S = 1.5
@@ -45,45 +45,71 @@ TRIMESTRES = ["12", "09", "06", "03"]
 _LABEL_MAP = {
     # ── DRE ──────────────────────────────────────────────────────────────────
     # Receita
-    "ingresos de actividades ordinarias":           "receita",
-    "ingresos por ventas":                          "receita",
+    "ingresos de actividades ordinarias":                            "receita",
+    "ingresos por actividades ordinarias":                           "receita",  # sem "de"
+    "ingresos por ventas":                                           "receita",
+    "ingresos de la operación":                                      "receita",  # utilities
+    "ingresos operacionales":                                        "receita",
+    "ingresos totales":                                              "receita",  # holdings
     # EBIT (resultado operacional — intermediário para EBITDA)
-    "ganancias (pérdidas) de actividades operacionales": "_ebit",
-    "ganancia (pérdida) de actividades operacionales":   "_ebit",
-    "resultado operacional":                             "_ebit",
+    "ganancias (pérdidas) de actividades operacionales":             "_ebit",
+    "ganancia (pérdida) de actividades operacionales":               "_ebit",
+    "resultado operacional":                                         "_ebit",
+    "resultado de explotación":                                      "_ebit",  # terminologia antiga
+    "utilidad (pérdida) de operación":                               "_ebit",
+    "utilidad (pérdida) operacional":                                "_ebit",
+    "resultado antes de resultados no operacionales":                "_ebit",
     # Lucro líquido atribuível ao controlador
     "ganancia (pérdida) atribuible a los propietarios de la controladora":  "lucro_liq",
     "ganancia (pérdida), atribuible a los propietarios de la controladora": "lucro_liq",
     "ganancia (pérdida) atribuible a propietarios de la controladora":      "lucro_liq",
     # Lucro total (fallback)
-    "ganancia (pérdida)":                                "lucro_liq",
-    # ── Balanço ────��──────────────────────────────────────────────────────────
+    "ganancia (pérdida)":                                            "lucro_liq",
+    # ── Balanço ───────────────────────────────────────────────────────────────
     # Total ativos
-    "total de activos":                              "total_ativo",
-    "activos totales":                               "total_ativo",
+    "total de activos":                                              "total_ativo",
+    "activos totales":                                               "total_ativo",
+    "total activos":                                                 "total_ativo",
     # Caixa
-    "efectivo y equivalentes al efectivo":           "caixa",
+    "efectivo y equivalentes al efectivo":                           "caixa",
+    "efectivo y equivalentes de efectivo":                           "caixa",  # variante
     # Dívida CP
-    "otros pasivos financieros corrientes":          "_divida_cp",
-    "pasivos financieros corrientes":                "_divida_cp",
+    "otros pasivos financieros corrientes":                          "_divida_cp",
+    "pasivos financieros corrientes":                                "_divida_cp",
     # Dívida LP
-    "otros pasivos financieros no corrientes":       "_divida_lp",
-    "pasivos financieros no corrientes":             "_divida_lp",
+    "otros pasivos financieros no corrientes":                       "_divida_lp",
+    "pasivos financieros no corrientes":                             "_divida_lp",
     # ── DFC (Demonstração de Fluxo de Caixa) ─────────────────────────────────
     # D&A — componente para derivar EBITDA = EBIT + D&A
-    "depreciación y amortización":                          "_da",
-    "gastos por depreciaciones y amortizaciones":           "_da",
-    "depreciación, amortización y agotamiento":             "_da",
+    "depreciación y amortización":                                   "_da",
+    "gastos por depreciaciones y amortizaciones":                    "_da",
+    "depreciación, amortización y agotamiento":                      "_da",  # mineração
+    "agotamiento, depreciación y amortización":                      "_da",  # variante mineração
     "depreciación y amortización de propiedades, plantas y equipos": "_da",
-    "gasto por depreciación y amortización":                "_da",
+    "gasto por depreciación y amortización":                         "_da",
+    "gastos de depreciación y amortización":                         "_da",
+    "cargo por depreciación y amortización":                         "_da",
+    "depreciación del período":                                      "_da",
+    "depreciación del ejercicio":                                    "_da",
+    "amortización del período":                                      "_da",
+    "amortización del ejercicio":                                    "_da",
+    # D&A — componentes IFRS 16 (ativo de direito de uso) presentes em energia/varejo
+    "depreciación de activos por derecho de uso":                    "_da",
+    "depreciación de activos de uso por derecho":                    "_da",
+    "depreciación activos por derecho de uso":                       "_da",
     # Capex — compras de PP&E (valor tipicamente negativo na DFC; armazenamos abs)
-    # Nota: CMF usa singular ("planta y equipo") e plural ("plantas y equipos")
-    "compras de propiedades, planta y equipo":              "_capex",
-    "compras de propiedades, plantas y equipos":            "_capex",
-    "adquisiciones de propiedades, plantas y equipos":      "_capex",
-    "adquisiciones de propiedades, planta y equipo":        "_capex",
-    "pagos por compra de propiedades, plantas y equipos":   "_capex",
-    "adquisicion de propiedades, plantas y equipos":        "_capex",
+    # CMF usa singular ("planta y equipo") e plural ("plantas y equipos")
+    "compras de propiedades, planta y equipo":                       "_capex",
+    "compras de propiedades, plantas y equipos":                     "_capex",
+    "adquisiciones de propiedades, plantas y equipos":               "_capex",
+    "adquisiciones de propiedades, planta y equipo":                 "_capex",
+    "pagos por compra de propiedades, plantas y equipos":            "_capex",
+    "pagos para adquirir propiedades, planta y equipo":              "_capex",
+    "adquisicion de propiedades, plantas y equipos":                 "_capex",
+    "inversiones en propiedades, planta y equipo":                   "_capex",  # energia
+    "inversiones en propiedades, plantas y equipos":                 "_capex",
+    "desembolsos para adquirir propiedades, planta y equipo":        "_capex",
+    "adquisición de propiedades de inversión":                       "_capex",  # imobiliário
 }
 
 
@@ -112,7 +138,7 @@ def fetch_financials(rut: str, params: dict, ano: str, mm: str, tipo: str = "C")
         "tipo": tipo,
         "tipo_norma": "IFRS",
     }
-    r = httpx.post(url, data=post_data, headers=HEADERS, timeout=30, follow_redirects=True)
+    r = http_post(url, data=post_data, headers=HEADERS, timeout=30)
     soup = BeautifulSoup(r.text, "html.parser")
     tables = soup.find_all("table")
     if len(tables) < 3:

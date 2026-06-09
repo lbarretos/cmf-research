@@ -16,7 +16,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 sys.path.insert(0, str(Path(__file__).parent))
-from utils import get_db, load_watchlist, make_id, upsert
+from utils import get_db, load_watchlist, make_id, upsert, http_get
 from classify_art20 import classify_transacao
 
 CMF_BASE = "https://www.cmfchile.cl"
@@ -82,12 +82,11 @@ def _parse_bool_sn(s: str) -> Optional[bool]:
 
 def download_art20_por_rut(rut: str, dias: int) -> List[Dict]:
     """Baixa transações Art. 20 via GET. Retorna lista de dicts prontos para upsert."""
-    r = httpx.get(
+    r = http_get(
         ART20_URL,
         params={"soc": _rut_sin_dv(rut), "desde": "", "hasta": "", "dias": str(dias)},
         headers=HEADERS,
         timeout=30,
-        follow_redirects=True,
     )
     soup = BeautifulSoup(r.text, "html.parser")
     table = soup.find("table")

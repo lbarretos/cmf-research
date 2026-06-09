@@ -15,7 +15,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 sys.path.insert(0, str(Path(__file__).parent))
-from utils import get_db, load_watchlist, make_id, upsert
+from utils import get_db, load_watchlist, make_id, upsert, http_get
 
 SANCIONES_URL = (
     "https://www.cmfchile.cl/institucional/sanciones/sanciones_mercados_entidad.php"
@@ -86,7 +86,7 @@ def _parse_tipo(materia: str) -> str:
 
 
 def download_sanciones() -> list[dict]:
-    r = httpx.get(SANCIONES_URL, headers=HEADERS, timeout=30, follow_redirects=True)
+    r = http_get(SANCIONES_URL, headers=HEADERS, timeout=30)
     r.raise_for_status()
     soup = BeautifulSoup(r.text, "html.parser")
     table = soup.find("table")

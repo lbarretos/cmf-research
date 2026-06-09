@@ -17,7 +17,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 sys.path.insert(0, str(Path(__file__).parent))
-from utils import get_db, load_watchlist, make_id, upsert
+from utils import get_db, load_watchlist, make_id, upsert, http_get, http_post
 from classify_hecho import classificar
 
 CMF_BASE = "https://www.cmfchile.cl"
@@ -53,12 +53,11 @@ def get_entity_params(rut: str) -> Optional[Dict]:
     Busca os parâmetros da URL da entidade no CMF via search endpoint.
     Retorna dict com mercado, rut, tipoentidad, vig, row, control etc.
     """
-    r = httpx.get(
+    r = http_get(
         SEARCH_URL,
         params={"entidad_web": "G", "valor": _rut_sin_dv(rut)},
         headers=HEADERS,
         timeout=20,
-        follow_redirects=True,
     )
     soup = BeautifulSoup(r.text, "html.parser")
     link = soup.find("a", href=lambda h: h and "entidad.php" in h)
@@ -90,7 +89,7 @@ def download_hechos_por_rut(rut: str, dias: int) -> List[Dict]:
         "entidad": "",
     }
 
-    r = httpx.post(url, data=post_data, headers=HEADERS, timeout=30, follow_redirects=True)
+    r = http_post(url, data=post_data, headers=HEADERS, timeout=30)
     soup = BeautifulSoup(r.text, "html.parser")
     table = soup.find("table")
     if not table:
