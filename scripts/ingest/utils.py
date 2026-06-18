@@ -160,7 +160,9 @@ def http_get(
             last_exc = e
     if last_exc:
         raise last_exc
-    return r  # type: ignore[return-value]  — r definida na última iteração
+    if r.status_code in _RETRY_STATUSES:
+        r.raise_for_status()
+    return r
 
 
 def http_post(
@@ -191,4 +193,6 @@ def http_post(
             last_exc = e
     if last_exc:
         raise last_exc
-    return r  # type: ignore[return-value]
+    if r.status_code in _RETRY_STATUSES:
+        r.raise_for_status()
+    return r

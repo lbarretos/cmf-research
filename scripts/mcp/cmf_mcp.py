@@ -15,6 +15,8 @@ Ferramentas disponíveis:
   describe_table(table)                          → colunas e tipos de uma tabela
   query(sql, limit)                              → executa SELECT ad-hoc (somente leitura)
 """
+import functools
+import os
 import re
 import sqlite3
 import sys
@@ -29,10 +31,7 @@ if _ENV_PATH.exists():
         line = line.strip()
         if line and not line.startswith("#") and "=" in line:
             k, _, v = line.partition("=")
-            import os
             os.environ.setdefault(k.strip(), v.strip())
-
-import os
 _SQLITE_PATH = os.environ.get("SQLITE_PATH") or str(Path(__file__).parents[2] / "data" / "cmf_research.db")
 
 if not Path(_SQLITE_PATH).exists():
@@ -53,10 +52,11 @@ def _db() -> sqlite3.Connection:
 
 def _sql(query: str, params: list = None) -> list[dict]:
     conn = _db()
-    cur = conn.execute(query, params or [])
-    rows = [dict(r) for r in cur.fetchall()]
-    conn.close()
-    return rows
+    try:
+        cur = conn.execute(query, params or [])
+        return [dict(r) for r in cur.fetchall()]
+    finally:
+        conn.close()
 
 
 @mcp.tool()
@@ -154,6 +154,7 @@ def ler_documento(doc_id: str) -> str:
     )
 
 
+@functools.lru_cache(maxsize=1)
 def _fts5_available() -> bool:
     """Verifica se a tabela FTS5 cmf_docs_fts existe no banco."""
     rows = _sql(
@@ -169,6 +170,18 @@ def _table_exists(table: str) -> bool:
         [table],
     )
     return bool(rows)
+
+
+_TIPO_LABEL = {"E": "VENDA", "A": "COMPRA"}
+
+
+def _fmt_number(v, width: int = 12) -> str:
+    if v is None:
+        return f"{'—':>{width}}"
+    try:
+        return f"{float(v):>{width},.0f}"
+    except (TypeError, ValueError):
+        return f"{str(v):>{width}}"
 
 
 @mcp.tool()
@@ -379,10 +392,9 @@ def buscar_transacoes(
     if not rows:
         return f"Nenhuma transação Art. 20 encontrada para RUT {rut} no período."
 
-    TIPO_LABEL = {"E": "VENDA", "A": "COMPRA"}
     lines = []
     for r in rows:
-        tipo_label = TIPO_LABEL.get(r["tipo_transacao"], r["tipo_transacao"])
+        tipo_label = _TIPO_LABEL.get(r["tipo_transacao"], r["tipo_transacao"])
         acciones = f"{int(r['num_acciones']):,}" if r.get("num_acciones") else "—"
         monto = f"CLP {int(r['monto_transacao']):,}" if r.get("monto_transacao") else "—"
         cat = f" [{r['categoria']}]" if r.get("categoria") else ""
@@ -453,10 +465,9 @@ def buscar_movimentacoes_acionarias(
 
     lines = []
     if art20_rows:
-        TIPO_LABEL = {"E": "VENDA", "A": "COMPRA"}
         lines.append(f"── Art. 20 ({len(art20_rows)} registros) ──")
         for r in art20_rows:
-            tipo_label = TIPO_LABEL.get(r["tipo_transacao"], r["tipo_transacao"] or "?")
+            tipo_label = _TIPO_LABEL.get(r["tipo_transacao"], r["tipo_transacao"] or "?")
             acciones = f"{int(r['num_acciones']):,}" if r.get("num_acciones") else "—"
             monto = f"CLP {int(r['monto_transacao']):,}" if r.get("monto_transacao") else "—"
             lines.append(
@@ -507,27 +518,19 @@ def buscar_financeiros(rut: str, periodo: str = "") -> str:
             msg += f" no período {periodo}"
         return msg + "."
 
-    def fmt(v):
-        if v is None:
-            return "        —"
-        try:
-            return f"{float(v):>12,.0f}"
-        except (TypeError, ValueError):
-            return f"{str(v):>12}"
-
     lines = []
     for r in rows:
         moeda = r["moeda"] or "?"
         lines.append(
             f"\n[{r['periodo']}] {r['tipo']}  (moeda: {moeda}, valores em milhares)"
         )
-        lines.append(f"  Receita:      {fmt(r['receita'])}")
-        lines.append(f"  EBITDA:       {fmt(r['ebitda'])}")
-        lines.append(f"  Lucro líq:    {fmt(r['lucro_liq'])}")
-        lines.append(f"  Total ativo:  {fmt(r['total_ativo'])}")
-        lines.append(f"  Dívida líq:   {fmt(r['divida_liq'])}")
-        lines.append(f"  Caixa:        {fmt(r['caixa'])}")
-        lines.append(f"  Capex:        {fmt(r['capex'])}")
+        lines.append(f"  Receita:      {_fmt_number(r['receita'])}")
+        lines.append(f"  EBITDA:       {_fmt_number(r['ebitda'])}")
+        lines.append(f"  Lucro líq:    {_fmt_number(r['lucro_liq'])}")
+        lines.append(f"  Total ativo:  {_fmt_number(r['total_ativo'])}")
+        lines.append(f"  Dívida líq:   {_fmt_number(r['divida_liq'])}")
+        lines.append(f"  Caixa:        {_fmt_number(r['caixa'])}")
+        lines.append(f"  Capex:        {_fmt_number(r['capex'])}")
 
     header = f"Dados financeiros para RUT {rut} ({len(rows)} período(s)):"
     return header + "\n" + "─" * 55 + "\n".join(lines)
@@ -585,7 +588,10 @@ def buscar_serie_financeira(
         label = conta_norm
     else:
         # Busca rótulo IFRS em cmf_demonstrativos (match exato primeiro, LIKE fallback)
-        params_exact = params + [conta_norm]
+        # conta_norm deve vir ANTES dos params de período (correspondente ao placeholder
+        # "AND lower(conta) = ?" que aparece antes de {pf} no SQL).
+        period_values = params[2:]  # [desde, ate] ou subset; params = [rut, tipo, ...]
+        params_exact = [rut, tipo, conta_norm] + period_values
         rows = _sql(
             f"""
             SELECT periodo, tipo, conta AS label, valor, moeda
@@ -598,7 +604,7 @@ def buscar_serie_financeira(
             params_exact,
         )
         if not rows:
-            params_like = params + [f"%{conta_norm}%"]
+            params_like = [rut, tipo, f"%{conta_norm}%"] + period_values
             rows = _sql(
                 f"""
                 SELECT periodo, tipo, conta AS label, valor, moeda
@@ -616,20 +622,12 @@ def buscar_serie_financeira(
     if not rows:
         return f"Nenhum dado para '{conta}' / RUT {rut} ({tipo})."
 
-    def fmt(v):
-        if v is None:
-            return "—"
-        try:
-            return f"{float(v):>14,.0f}"
-        except (TypeError, ValueError):
-            return str(v)
-
     moeda = rows[0].get("moeda") or "?"
     header = f"Série: {label}  |  RUT {rut}  |  {tipo}  |  moeda: {moeda} (milhares)  [fonte: {fonte}]"
     sep = "─" * len(header)
     lines = [header, sep]
     for r in rows:
-        lines.append(f"  {r['periodo']}   {fmt(r['valor'])}")
+        lines.append(f"  {r['periodo']}   {_fmt_number(r['valor'], 14)}")
 
     return "\n".join(lines)
 
@@ -658,6 +656,10 @@ def describe_table(table: str) -> str:
     Parâmetros:
       table — nome da tabela (ex: 'cmf_docs', 'companies_cl')
     """
+    if not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", table):
+        return f"Erro: nome de tabela inválido: '{table}'."
+    if not _table_exists(table):
+        return f"Tabela '{table}' não encontrada."
     rows = _sql(f"PRAGMA table_info([{table}])")
     if not rows:
         return f"Tabela '{table}' não encontrada."
@@ -671,7 +673,6 @@ def describe_table(table: str) -> str:
         lines.append(
             f"  {r['cid']:<4} {r['name']:<30} {r['type']:<20} {nn:<8} {dflt:<15} {pk}"
         )
-    # Mostra índices também
     idx_rows = _sql(f"PRAGMA index_list([{table}])")
     if idx_rows:
         lines.append(f"\nÍndices em '{table}':")
@@ -697,12 +698,11 @@ def query(sql: str, limit: int = 500) -> str:
         return "Erro: instrução não permitida. Use apenas SELECT."
 
     limit = max(1, min(int(limit), 5000))
-    # Injeta LIMIT se não houver
-    if "LIMIT" not in normalized:
-        sql = sql.rstrip().rstrip(";") + f" LIMIT {limit}"
+    # Subquery wrapper garante o LIMIT mesmo quando o usuário inclui LIMIT próprio
+    wrapped = f"SELECT * FROM ({sql.rstrip().rstrip(';')}) LIMIT {limit}"
 
     try:
-        rows = _sql(sql)
+        rows = _sql(wrapped)
     except Exception as e:
         return f"Erro SQL: {e}"
 

@@ -380,6 +380,19 @@ class TestBuscarSerieFinanceira:
         result = cmf_mcp.buscar_serie_financeira(FIXTURE_RUT, "conta_que_nao_existe_xyz")
         assert "Nenhum dado" in result
 
+    def test_label_demonstrativos_com_filtro_desde_ate(self):
+        # Regression test: param order bug — conta_norm deve ser bound antes dos
+        # params de período (desde/ate) no path cmf_demonstrativos.
+        # Antes da correção, os params ficavam na ordem errada e a query retornava vazio.
+        result = cmf_mcp.buscar_serie_financeira(
+            FIXTURE_RUT,
+            "ingresos de actividades ordinarias",
+            desde="2024-Q1",
+            ate="2024-Q4",
+        )
+        assert "2024-Q4" in result
+        assert "5,000,000" in result
+
 
 class TestBuscarTransacoesCategoria:
     def test_filtro_categoria_compra_diretoria(self):
