@@ -143,6 +143,8 @@ def main():
     parser = argparse.ArgumentParser(description="Ingest de Análisis Razonado (pestania=3)")
     parser.add_argument("--rut", help="Processa apenas este RUT")
     parser.add_argument("--ano", default="2024", help="Ano a processar (padrão: 2024)")
+    parser.add_argument("--desde-ano", type=int, help="Ano inicial para faixa histórica (ex: 2018)")
+    parser.add_argument("--ate-ano", type=int, help="Ano final para faixa histórica (ex: 2025)")
     parser.add_argument("--trimestre", type=int, choices=[1, 2, 3, 4], help="Trimestre específico (1 a 4)")
     parser.add_argument("--force", action="store_true", help="Re-extrai mesmo se já existir no banco")
     parser.add_argument("--dry-run", action="store_true", help="Mostra extração sem persistir")
@@ -157,8 +159,13 @@ def main():
     else:
         target = watchlist
 
+    if args.desde_ano and args.ate_ano:
+        anos = [str(a) for a in range(args.ate_ano, args.desde_ano - 1, -1)]
+    else:
+        anos = [str(args.ano)]
+
     trimestres = [_TRIMESTRE_TO_MM[args.trimestre]] if args.trimestre else ["12", "09", "06", "03"]
-    print(f"Iniciando ingest de Análisis Razonado para {len(target)} empresas | Ano {args.ano} | Meses: {trimestres}...")
+    print(f"Iniciando ingest de Análisis Razonado para {len(target)} empresas | Anos {anos} | Meses: {trimestres}...")
 
     conn = get_db() if not args.dry_run else None
     total_docs = 0
@@ -174,33 +181,34 @@ def main():
             time.sleep(REQUEST_DELAY_S)
             continue
 
-        for mm in trimestres:
-            q_label = _MM_TO_Q.get(mm)
-            doc_id = make_id(rut, "analisis_razonado", f"{args.ano}-{mm}")
+        for ano_str in anos:
+            for mm in trimestres:
+                q_label = _MM_TO_Q.get(mm)
+                doc_id = make_id(rut, "analisis_razonado", f"{ano_str}-{mm}")
 
-            if conn and not args.force:
-                exists = conn.execute("SELECT 1 FROM cmf_docs WHERE id = ? AND texto_extraido IS NOT NULL", [doc_id]).fetchone()
-                if exists:
-                    print(f"  {args.ano}-{q_label}: já extraído (skip)")
-                    continue
+                if conn and not args.force:
+                    exists = conn.execute("SELECT 1 FROM cmf_docs WHERE id = ? AND texto_extraido IS NOT NULL", [doc_id]).fetchone()
+                    if exists:
+                        print(f"  {ano_str}-{q_label}: já extraído (skip)")
+                        continue
 
-            print(f"  {args.ano}-{q_label}...", end=" ", flush=True)
-            try:
-                pdf_link = find_analisis_razonado_link(rut, params, args.ano, mm)
-                if not pdf_link:
-                    print("link não disponível")
-                else:
-                    pages_cnt, chunks_cnt = process_analisis_razonado(
-                        conn, rut, ticker, args.ano, mm, pdf_link, dry_run=args.dry_run
-                    )
-                    prefix = "[dry-run] " if args.dry_run else ""
-                    print(f"{prefix}OK ({pages_cnt} págs, {chunks_cnt} chunks gerados)")
-                    total_docs += 1
-                    total_chunks += chunks_cnt
-            except Exception as e:
-                print(f"ERRO: {e}")
+                print(f"  {ano_str}-{q_label}...", end=" ", flush=True)
+                try:
+                    pdf_link = find_analisis_razonado_link(rut, params, ano_str, mm)
+                    if not pdf_link:
+                        print("link não disponível")
+                    else:
+                        pages_cnt, chunks_cnt = process_analisis_razonado(
+                            conn, rut, ticker, ano_str, mm, pdf_link, dry_run=args.dry_run
+                        )
+                        prefix = "[dry-run] " if args.dry_run else ""
+                        print(f"{prefix}OK ({pages_cnt} págs, {chunks_cnt} chunks gerados)")
+                        total_docs += 1
+                        total_chunks += chunks_cnt
+                except Exception as e:
+                    print(f"ERRO: {e}")
 
-            time.sleep(REQUEST_DELAY_S)
+                time.sleep(REQUEST_DELAY_S)
 
     if conn:
         conn.close()

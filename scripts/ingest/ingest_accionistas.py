@@ -155,6 +155,8 @@ def main():
     parser.add_argument("--rut", help="Processa apenas este RUT")
     parser.add_argument("--ano", help="Ano histórico (ex: 2024)")
     parser.add_argument("--mes", help="Mês histórico (ex: 12, 09, 06, 03)")
+    parser.add_argument("--desde-ano", type=int, help="Ano inicial para faixa histórica (ex: 2018)")
+    parser.add_argument("--ate-ano", type=int, help="Ano final para faixa histórica (ex: 2025)")
     parser.add_argument("--dry-run", action="store_true", help="Mostra extração sem salvar")
     args = parser.parse_args()
 
@@ -167,38 +169,46 @@ def main():
     else:
         target = watchlist
 
-    print(f"Iniciando ingest de acionistas para {len(target)} empresas...")
+    if args.desde_ano and args.ate_ano:
+        consultas = [(str(a), "12") for a in range(args.ate_ano, args.desde_ano - 1, -1)]
+    elif args.ano:
+        consultas = [(str(args.ano), args.mes or "12")]
+    else:
+        consultas = [("", "")]  # Período mais recente padrão
+
+    print(f"Iniciando ingest de acionistas para {len(target)} empresas | {len(consultas)} período(s)...")
     conn = get_db() if not args.dry_run else None
 
     total_registros = 0
     for i, (rut, info) in enumerate(target.items(), 1):
         ticker = info["ticker"]
-        print(f"[{i}/{len(target)}] {ticker} ({rut})...", end=" ", flush=True)
+        print(f"\n[{i}/{len(target)}] {ticker} ({rut}):")
 
         params = get_entity_params(rut)
         if not params:
-            print("entidade não encontrada no CMF")
+            print("  entidade não encontrada no CMF")
             time.sleep(REQUEST_DELAY_S)
             continue
 
-        try:
-            periodo, rows = fetch_accionistas(rut, params, ticker=ticker, ano=args.ano or "", mes=args.mes or "")
-            if not rows:
-                print("sem tabela de acionistas")
-            elif args.dry_run:
-                print(f"[dry-run] Período: {periodo} | {len(rows)} linhas capturadas")
-                for r in rows[:3]:
-                    print(f"    #{r['ranking']} {r['nombre_accionista']} ({r['serie']}): {r['pct_propiedad']}%")
-                total_registros += len(rows)
-            else:
-                upsert(conn, "cmf_accionistas", rows, conflict_col="id")
-                conn.commit()
-                print(f"OK ({periodo} — {len(rows)} acionistas/séries)")
-                total_registros += len(rows)
-        except Exception as e:
-            print(f"ERRO: {e}")
+        for ano_c, mes_c in consultas:
+            label = f"{ano_c}-{mes_c}" if ano_c else "recente"
+            print(f"  Período {label}...", end=" ", flush=True)
+            try:
+                periodo, rows = fetch_accionistas(rut, params, ticker=ticker, ano=ano_c, mes=mes_c)
+                if not rows:
+                    print("sem dados")
+                elif args.dry_run:
+                    print(f"[dry-run] {periodo} — {len(rows)} linhas")
+                    total_registros += len(rows)
+                else:
+                    upsert(conn, "cmf_accionistas", rows, conflict_col="id")
+                    conn.commit()
+                    print(f"OK ({periodo} — {len(rows)} acionistas/séries)")
+                    total_registros += len(rows)
+            except Exception as e:
+                print(f"ERRO: {e}")
 
-        time.sleep(REQUEST_DELAY_S)
+            time.sleep(REQUEST_DELAY_S)
 
     if conn:
         conn.close()
