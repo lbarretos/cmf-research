@@ -65,8 +65,19 @@ def process_memoria(
     if r_pdf.status_code != 200:
         raise ValueError(f"HTTP {r_pdf.status_code} ao baixar PDF da Memoria")
 
+    pdf_bytes = r_pdf.content
+    # Se o retorno for um wrapper HTML do portal SGD (comum em relatórios históricos multi-partes)
+    if not pdf_bytes.startswith(b"%PDF"):
+        import re
+        match = re.search(r"verDocto\('([^']+)'\)", r_pdf.text)
+        if match:
+            real_pdf_url = match.group(1)
+            r_real = http_get(real_pdf_url, headers=HEADERS, timeout=60)
+            if r_real.status_code == 200 and r_real.content.startswith(b"%PDF"):
+                pdf_bytes = r_real.content
+
     # Extrai páginas com memória controlada
-    pages, metodo = extract_pdf_pages_streaming(r_pdf.content)
+    pages, metodo = extract_pdf_pages_streaming(pdf_bytes)
     if not pages:
         return 0, 0
 
