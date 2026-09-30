@@ -1,132 +1,251 @@
 """
-Ingest de Actas de Juntas (Ordinarias e Extraordinarias) da CMF Chile.
+Ingestão de Atas de Juntas de Acionistas (Ordinárias e Extraordinárias) — pestania=78 e 79.
 
-Endpoint: GET entidad.php?...&pestania=78&tipo_junta=O&tipo_documento=A
-Retorna 1 link por empresa: a ata mais recente celebrada.
+Captura o histórico completo de atas arquivadas na CMF, baixa os PDFs oficiais,
+extrai o texto e indexa em `cmf_docs` (categoria='junta') e `cmf_doc_chunks`.
 
-- pestania=78 + tipo_junta=O → Acta Junta Ordinaria
-- pestania=79 + tipo_junta=E → Acta Junta Extraordinaria
-
-Cobertura (verificada mai/2026): todas as 88 empresas da watchlist têm Acta Ordinaria
-via pestania=78. 10 empresas não têm Acta Extraordinaria arquivada via pestania=79
-(ANDINA, ENAEX, CAP, FORUS, BESALCO, SONDA, ELECMETAL, INVERCAP, SOCOVESA, FEPASA).
-Para elas, o script loga um aviso mas continua sem erro.
+Uso:
+  python scripts/ingest/ingest_actas.py                     # todas as empresas (metadados + links)
+  python scripts/ingest/ingest_actas.py --rut 93.007.000-9  # apenas SQM
+  python scripts/ingest/ingest_actas.py --download-chunks   # baixa PDFs e gera chunks
+  python scripts/ingest/ingest_actas.py --dry-run
 """
+import argparse
 import re
 import sys
 import time
-from datetime import datetime
 from pathlib import Path
-from typing import Optional
-from urllib.parse import urlencode
+from typing import Dict, List, Optional
+from urllib.parse import urlencode, urljoin
 
-import httpx
+import requests
 from bs4 import BeautifulSoup
 
 sys.path.insert(0, str(Path(__file__).parent))
-from utils import get_db, load_watchlist, make_id, upsert, http_get
-from ingest_hechos import get_entity_params, HEADERS, ENTITY_URL, CMF_BASE
+from utils import get_db, load_watchlist, upsert, make_id, http_get
+from ingest_hechos import get_entity_params, HEADERS, ENTITY_URL
+from chunking import extract_pdf_pages_streaming, chunk_pages
 
-REQUEST_DELAY_S = 1.5
-
-JUNTAS = [
-    ("78", "O", "Acta Junta Ordinaria"),
-    ("79", "E", "Acta Junta Extraordinaria"),
-]
-
-_DATE_PATTERN = re.compile(r"(\d{2}/\d{2}/\d{4})")
+CMF_HOST = "https://www.cmfchile.cl"
+REQUEST_DELAY_S = 0.8
+_VENTANA_PATTERN = re.compile(r"ventana\('(.*?)'\)", re.IGNORECASE)
 
 
-def _parse_fecha(text: str) -> Optional[datetime.date]:
-    m = _DATE_PATTERN.search(text)
-    if not m:
-        return None
-    try:
-        return datetime.strptime(m.group(1), "%d/%m/%Y").date()
-    except ValueError:
-        return None
+def fetch_actas_tipo(
+    rut: str,
+    params: dict,
+    ticker: str = "",
+    tipo_junta: str = "O",  # 'O' = Ordinaria, 'E' = Extraordinaria
+    fecha_desde: str = "01/01/2020",
+    fecha_hasta: str = "31/12/2026",
+) -> List[Dict]:
+    """Consulta atas ordinárias ou extraordinárias via POST."""
+    pestania = "78" if tipo_junta == "O" else "79"
+    url = ENTITY_URL + "?" + urlencode({**params, "pestania": pestania, "tipo_junta": tipo_junta, "tipo_documento": "A"})
 
-
-def fetch_acta(rut: str, pestania: str, tipo_junta: str) -> Optional[dict]:
-    """
-    Retorna dict {fecha, tipo, descripcion, link_download} ou None.
-    Faz GET para pestania=78/79 com tipo_junta=O/E&tipo_documento=A.
-    """
-    params = get_entity_params(rut)
-    if not params:
-        return None
-
-    url = ENTITY_URL + "?" + urlencode({
-        **params,
-        "pestania": pestania,
-        "tipo_junta": tipo_junta,
+    clean_rut = rut.replace(".", "").split("-")[0]
+    payload = {
+        "fecha_desde": fecha_desde,
+        "fecha_hasta": fecha_hasta,
+        "entidad": ticker,
+        "rut": clean_rut,
         "tipo_documento": "A",
-    })
-
-    r = http_get(url, headers=HEADERS, timeout=20)
-    soup = BeautifulSoup(r.text, "html.parser")
-
-    link = soup.find("a", href=lambda h: h and "ver_sgd" in h)
-    if not link:
-        return None
-
-    text = link.get_text(strip=True)
-    href = link["href"]
-    link_url = CMF_BASE + href if href.startswith("/") else href
-    fecha = _parse_fecha(text)
-    if not fecha:
-        return None
-
-    tipo_label = JUNTAS[[p[0] for p in JUNTAS].index(pestania)][2]
-    return {
-        "fecha": fecha,
-        "tipo": tipo_label,
-        "descripcion": text,
-        "link_download": link_url,
+        "tipo_junta": tipo_junta,
     }
+
+    try:
+        r = requests.post(url, data=payload, headers=HEADERS, timeout=25)
+    except Exception as e:
+        print(f"    [ERRO] Falha de conexão ao buscar atas tipo {tipo_junta} ({rut}): {e}")
+        return []
+
+    if r.status_code != 200:
+        return []
+
+    soup = BeautifulSoup(r.text, "html.parser")
+    table = soup.find("table")
+    if not table:
+        return []
+
+    tipo_nome = "Acta Junta Ordinaria" if tipo_junta == "O" else "Acta Junta Extraordinaria"
+    tipo_abrev = "ordinaria" if tipo_junta == "O" else "extraordinaria"
+    actas = []
+
+    for row in table.find_all("tr")[1:]:
+        tds = row.find_all("td")
+        if len(tds) < 2:
+            continue
+
+        fecha_raw = tds[0].get_text(strip=True)
+        a_tag = tds[1].find("a")
+        if not a_tag:
+            continue
+
+        onclick = a_tag.get("onclick", "")
+        m = _VENTANA_PATTERN.search(onclick)
+        if not m:
+            continue
+
+        link_rel = m.group(1).strip()
+        link_download = urljoin(CMF_HOST, link_rel)
+
+        # Formata data DD/MM/YYYY -> YYYY-MM-DD
+        fecha_iso = fecha_raw
+        if "/" in fecha_raw:
+            parts = fecha_raw.split("/")
+            if len(parts) == 3:
+                fecha_iso = f"{parts[2]}-{parts[1]}-{parts[0]}"
+
+        doc_id = make_id(rut, "acta", tipo_abrev, fecha_iso)
+        descripcion = f"{tipo_nome} - {fecha_iso}"
+
+        actas.append({
+            "id": doc_id,
+            "rut_empresa": rut,
+            "ticker": ticker,
+            "fecha": fecha_iso,
+            "tipo": tipo_nome,
+            "descripcion": descripcion,
+            "link_download": link_download,
+            "texto_extraido": None,
+            "categoria": "junta",
+            "_tipo_abrev": tipo_abrev,
+        })
+
+    return actas
+
+
+def process_acta_pdf(doc: dict) -> List[dict]:
+    """Baixa o PDF da ata, extrai texto por streaming e gera chunks."""
+    link = doc.get("link_download")
+    if not link:
+        return []
+
+    try:
+        r = http_get(link, headers=HEADERS, timeout=30)
+        if r.status_code != 200 or len(r.content) < 500:
+            return []
+        pdf_bytes = r.content
+    except Exception as e:
+        print(f"      [ERRO] Falha ao baixar PDF {link}: {e}")
+        return []
+
+    pages, metodo = extract_pdf_pages_streaming(pdf_bytes, max_pages=80, ocr_fallback=False)
+    if not pages:
+        return []
+
+    full_text = "\n\n".join(p[1] for p in pages)
+    doc["texto_extraido"] = full_text[:200000]
+
+    raw_chunks = chunk_pages(pages, target_tokens=600, overlap_tokens=100)
+    year = doc["fecha"][:4] if doc["fecha"] else "2024"
+
+    chunks_data = []
+    for idx, c in enumerate(raw_chunks):
+        chunk_id = make_id(doc["id"], str(idx))
+        chunks_data.append({
+            "id": chunk_id,
+            "doc_id": doc["id"],
+            "rut_empresa": doc["rut_empresa"],
+            "ticker": doc.get("ticker", ""),
+            "tipo_doc": "acta_junta",
+            "periodo": year,
+            "chunk_index": idx,
+            "pagina_inicio": c["pagina_inicio"],
+            "pagina_fim": c["pagina_fim"],
+            "secao": doc["tipo"],
+            "texto": c["texto"],
+            "token_count": c["token_count"],
+        })
+
+    return chunks_data
+
+
+def ingest_actas(
+    rut_filter: Optional[str] = None,
+    download_chunks: bool = False,
+    dry_run: bool = False,
+    fecha_desde: str = "01/01/2020",
+):
+    watchlist = load_watchlist()
+    if rut_filter:
+        if rut_filter not in watchlist:
+            print(f"[ERRO] RUT {rut_filter} não encontrado na watchlist.")
+            sys.exit(1)
+        target_ruts = [rut_filter]
+    else:
+        target_ruts = list(watchlist.keys())
+
+    print(f"Iniciando ingestão de Atas de Juntas para {len(target_ruts)} empresas (Desde {fecha_desde})...")
+    conn = get_db()
+    total_docs = 0
+    total_chunks = 0
+
+    for i, rut in enumerate(target_ruts, 1):
+        info = watchlist[rut]
+        ticker = info.get("ticker", "")
+        params = get_entity_params(rut)
+
+        if not params:
+            print(f"[{i}/{len(target_ruts)}] {ticker or rut} — parâmetros de entidade não encontrados")
+            continue
+
+        # 1. Juntas Ordinarias (pestania=78)
+        actas_o = fetch_actas_tipo(rut, params, ticker=ticker, tipo_junta="O", fecha_desde=fecha_desde)
+        time.sleep(REQUEST_DELAY_S)
+
+        # 2. Juntas Extraordinarias (pestania=79)
+        actas_e = fetch_actas_tipo(rut, params, ticker=ticker, tipo_junta="E", fecha_desde=fecha_desde)
+        time.sleep(REQUEST_DELAY_S)
+
+        all_actas = actas_o + actas_e
+        if not all_actas:
+            print(f"[{i}/{len(target_ruts)}] {ticker or rut} — nenhuma ata encontrada no período")
+            continue
+
+        print(f"[{i}/{len(target_ruts)}] {ticker or rut} — {len(actas_o)} ordinárias + {len(actas_e)} extraordinárias")
+
+        if dry_run:
+            for a in all_actas[:3]:
+                print(f"      - {a['tipo']} ({a['fecha']}) -> {a['link_download'][:60]}...")
+            continue
+
+        # Salva registros em cmf_docs
+        clean_docs = [{k: v for k, v in a.items() if not k.startswith("_")} for a in all_actas]
+        upsert(conn, "cmf_docs", clean_docs, conflict_col="id")
+        conn.commit()
+        total_docs += len(clean_docs)
+
+        # Se solicitado, processa download e chunking dos 2 mais recentes
+        if download_chunks:
+            for doc in all_actas[:2]:
+                chunks = process_acta_pdf(doc)
+                if chunks:
+                    upsert(conn, "cmf_doc_chunks", chunks, conflict_col="id")
+                    if doc.get("texto_extraido"):
+                        conn.execute("UPDATE cmf_docs SET texto_extraido = ? WHERE id = ?", [doc["texto_extraido"], doc["id"]])
+                    conn.commit()
+                    total_chunks += len(chunks)
+                    print(f"      [CHUNK] {doc['tipo']} ({doc['fecha']}): {len(chunks)} chunks gerados.")
+
+    conn.close()
+    print(f"\nIngestão concluída. Total de atas registradas: {total_docs}. Chunks indexados: {total_chunks}.")
 
 
 def main():
-    conn = get_db()
-    watchlist = load_watchlist()
-    found = 0
-    skipped = 0
+    parser = argparse.ArgumentParser(description="Ingestão de Atas de Juntas de Acionistas da CMF")
+    parser.add_argument("--rut", help="Filtrar por RUT específico (ex: 93.007.000-9)")
+    parser.add_argument("--download-chunks", action="store_true", help="Baixa PDFs e gera chunks de texto")
+    parser.add_argument("--fecha-desde", default="01/01/2020", help="Data de início da consulta (DD/MM/YYYY)")
+    parser.add_argument("--dry-run", action="store_true", help="Apenas exibe os dados sem salvar")
+    args = parser.parse_args()
 
-    for rut, info in watchlist.items():
-        ticker = info["ticker"]
-        print(f"\n→ {ticker} ({rut})")
-
-        for pestania, tipo_junta, tipo_label in JUNTAS:
-            try:
-                doc = fetch_acta(rut, pestania, tipo_junta)
-            except Exception as e:
-                print(f"  ERRO {tipo_label}: {e}", file=sys.stderr)
-                continue
-
-            if not doc:
-                print(f"  {tipo_label}: sem ata arquivada via pestania={pestania}")
-                skipped += 1
-                time.sleep(REQUEST_DELAY_S)
-                continue
-
-            print(f"  {tipo_label}: {doc['fecha']} — {doc['descripcion'][:60]}")
-
-            row = {
-                "id": make_id(rut, str(doc["fecha"]), doc["tipo"], doc["descripcion"][:200]),
-                "rut_empresa": rut,
-                "ticker": ticker,
-                "fecha": doc["fecha"].isoformat() if hasattr(doc["fecha"], "isoformat") else doc["fecha"],
-                "tipo": doc["tipo"],
-                "descripcion": doc["descripcion"],
-                "link_download": doc["link_download"],
-            }
-            upsert(conn, "cmf_docs", [row], conflict_col="id")
-            conn.commit()
-            found += 1
-            time.sleep(REQUEST_DELAY_S)
-
-    conn.close()
-    print(f"\nConcluído: {found} ata(s) upsertadas, {skipped} empresa(s) sem ata no canal padrão.")
+    ingest_actas(
+        rut_filter=args.rut,
+        download_chunks=args.download_chunks,
+        dry_run=args.dry_run,
+        fecha_desde=args.fecha_desde,
+    )
 
 
 if __name__ == "__main__":

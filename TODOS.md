@@ -1,66 +1,63 @@
-# TODOS — CMF Research Backlog
+# Backlog CMF Research — Expansão 9 Seções CMF & Engine RAG
 
-Itens abertos com contexto. Para tasks imediatas use GitHub Issues ou o plano de sprint.
-
----
-
-## Alta prioridade
-
-~~### EBITDA via demonstração de fluxo de caixa~~  
-~~### Capex via DFC~~  
-~~### Demonstrativos individuais (tipo=I)~~  
-**✅ Concluído** (commit `20c60a2`): `ingest_financials.py` agora coleta DRE+Balanço+DFC em passe
-único (`tables[1:]`), deriva EBITDA = EBIT + D&A, capex = abs(PP&E), e itera tipo C+I.
-Migration `012_update_views.sql` cria `vw_dfc_cl` e reconstrói `vw_dre_cl` com `da`/`ebitda`.
+> Prioridade central: Ingestão das 9 seções regulatórias da CMF Chile, estruturação de dados relacionais e indexação textual em chunks para consumo eficiente por LLMs/RAG.
 
 ---
 
-## Média prioridade
-
-~~### Busca cross-empresa (buscar_texto sem RUT)~~
-~~### Série histórica de financeiros via `vw_dre_cl`~~
-~~### Categorias automáticas para Art. 20~~
-**✅ Concluído** (commit `4132c5f`): `buscar_texto` aceita `rut=""` (cross-empresa com ticker nos resultados);
-`buscar_serie_financeira` exposta como ferramenta MCP (campos cmf_financials + rótulos IFRS de cmf_demonstrativos);
-`classify_art20.py` + migration 013 + auto-classificação no ingest; `buscar_transacoes` com filtro `categoria`.
-
-### Webhook / alerta de novos Hechos
-- **Por quê:** o ingest roda via launchd às 09:00, mas não notifica sobre novos documentos relevantes.
-- **Implementação:** após ingest, comparar com última execução e enviar push notification via
-  macOS `osascript` ou webhook para Slack se novos documentos forem inseridos para empresas
-  marcadas como "MONITORADA" na watchlist.
+## Portão 0: Sanidade da Infraestrutura Base
+- [x] Criar banco local SQLite do zero e aplicar migrations 001–014 (`python scripts/run_migrations.py`)
+- [x] Popular watchlist com as 91 empresas chilenas (`python scripts/seed_companies.py`)
+- [x] **Stress Test 0.1:** 20 leituras simultâneas + 3 escritas concorrentes sob WAL mode sem lock error
+- [x] **Stress Test 0.2:** Simular falhas de rede / HTTP 429 e validar retry exponencial de `utils.py`
 
 ---
 
-## Baixa prioridade / nice-to-have
-
-### Integração com preços históricos
-- **Por quê:** Art. 20 tem preço por ação declarado, mas frequentemente é `1` (sentinel).
-  Cruzar com preço de mercado via Yahoo Finance / Santiago Exchange API daria contexto real.
-
-### Export para Excel/CSV via MCP
-- **Por quê:** analistas querem exportar séries financeiras para modelos.
-- **Implementação:** ferramenta `exportar_financeiros(rut, formato='csv')` que retorna CSV inline
-  ou salva em `~/Downloads/`.
-
-### Suporte a XBRL inline (iXBRL)
-- **Por quê:** CMF planeja adotar iXBRL para submissions IFRS. Quando disponível, parse estruturado
-  substituirá o scraping de HTML (mais robusto e com dados mais ricos).
-
-### Dashboard web local
-- **Por quê:** visualização de série temporal de financeiros e timeline de eventos por empresa.
-- **Implementação:** Datasette sobre o SQLite local (`datasette data/cmf_research.db`) com queries
-  salvas seria suficiente para um MVP — sem código novo.
+## Sprint 1: Quick Wins Estruturados (Cadastral, Acionistas e Governança)
+- [x] **Migration 015:** Criar tabela `cmf_constitucion_legal` (escritura, notaria, fojas, data)
+- [x] **Migration 016:** Criar tabela `cmf_accionistas` (rut_empresa, periodo, ranking, acionista, %, serie)
+- [x] **Migration 017:** Criar tabela `cmf_directores_ejecutivos` (rut_empresa, rut_pessoa, nome, cargo, data)
+- [x] **Script Ingest:** `scripts/ingest/ingest_constitucion.py` (`pestania=2`)
+- [x] **Script Ingest:** `scripts/ingest/ingest_accionistas.py` (`pestania=5` e `pestania=21`)
+- [x] **Script Ingest:** `scripts/ingest/ingest_directores.py` (`pestania=46` e `pestania=47`)
+- [x] **MCP Tools:** Implementar `buscar_constitucion`, `buscar_accionistas`, `buscar_directores`
+- [x] **🛑 PORTÃO STRESS TEST 1:**
+  - [x] 1.1 Idempotência: rodar 3x consecutivas sem duplicar linhas
+  - [x] 1.2 Cobertura 91 empresas: validar multi-séries (SQM, Andina) e diretores estrangeiros
+  - [x] 1.3 Text-to-SQL: 40 perguntas factuais com 100% de acurácia contra o banco
 
 ---
 
-## Débito técnico
+## Sprint 2: Core Documental Qualitativo (Análisis Razonado & Memoria Anual)
+- [x] **Migration 018:** Criar tabela de chunks `cmf_doc_chunks` com metadados de página e seção
+- [x] **Script Ingest:** `scripts/ingest/ingest_analisis_razonado.py` (captura links em `pestania=3` e baixa PDFs)
+- [x] **Script Ingest:** `scripts/ingest/ingest_memorias.py` (varredura anual `pestania=49`)
+- [x] **Chunking Engine:** Segmentação de PDFs em janelas de 600 tokens (100 overlap) com página de origem
+- [x] **🛑 PORTÃO STRESS TEST 2:**
+  - [x] 2.1 Memory Ceiling: extração de relatórios de 200MB+ sem ultrapassar 500MB de RAM (streaming)
+  - [x] 2.2 Resiliência: re-execução idempotente de gravação de chunks sem duplicação
+  - [x] 2.3 OCR Fallback: fallback suave em PDFs escaneados sem travar a execução
 
-~~| `buscar_sancoes` usa try/except amplo p/ `company_aliases` | `cmf_mcp.py:194` | Refatorar para checar existência da tabela antes do UNION |~~  
-~~| `_LABEL_MAP` em `ingest_financials.py` cobre ~12 rótulos | `ingest_financials.py:41` | Expandir com variantes observadas em empresas de energia/mineração |~~  
-~~| Sem rate limiting global no ingest | todos os ingest scripts | Adicionar back-pressure quando CMF retorna 429 |~~  
-~~| `watchlist_cl.csv` sem coluna `country` | `watchlist_cl.csv` | Preparação para eventual expansão para Argentina/Colombia |~~  
-**✅ Todos os débitos técnicos resolvidos** (commit pendente): DT1 — `_table_exists()` em `cmf_mcp.py`;
-DT2 — `_LABEL_MAP` expandido de ~12 para ~40 entradas (energia/mineração/IFRS 16);
-DT3 — `http_get`/`http_post` com retry exponencial em `utils.py`, aplicados nos 5 ingest scripts;
-DT4 — coluna `country` em `companies_cl` (migration 014), `watchlist_cl.csv`, `load_watchlist()`, `seed_companies.py` e `seed_company.py`.
+---
+
+## Sprint 3: Filiais, Art. 12 & Expansão de Atas
+- [x] **Migration 019:** Criar tabela `cmf_filiales_eeff` (rut_matriz, periodo, filial, link_download)
+- [x] **Migration 020:** Criar tabela `cmf_art12_eventos` (eventos regulatórios de limiar 10% e blocos de 5%)
+- [x] **Script Ingest:** `scripts/ingest/ingest_filiales.py` (`pestania=33`)
+- [x] **Detecção Art. 12:** Algoritmo que detecta variações de participação >= 10% e blocos de 5% (`scripts/analysis/detect_art12.py`)
+- [x] **Expansão Atas:** Coleta retroativa e contínua de atas ordinárias e extraordinárias (`scripts/ingest/ingest_actas.py`, `pestania=78` e `pestania=79`)
+- [x] **MCP Tools:** Implementar `buscar_filiais`, `buscar_actas`, `buscar_transacoes_art12`
+- [x] **🛑 PORTÃO STRESS TEST 3:**
+  - [x] 3.1 High Fan-Out: testar holdings com 40+ subsidiárias (Quiñenco, AntarChile)
+  - [x] 3.2 Art. 12 Benchmark: validar detecção de casos históricos reais (ex: entrada Tianqi na SQM)
+  - [x] 3.3 Idempotência & MCP: re-execução sem duplicação e estabilidade das ferramentas MCP
+
+---
+
+## Sprint 4: Camada de Indexação RAG & MCP Server 2.0
+- [x] **Migration 021:** Criar tabela virtual FTS5 `cmf_doc_chunks_fts` sobre os chunks
+- [x] **MCP Server 2.0:** Adicionar `buscar_trecho_analitico` (busca semântica/FTS5 em chunks com citação de página)
+- [x] **Exportador RAG:** Script para exportação em formato padrão de vector stores (Chroma, Qdrant, LlamaIndex, JSONL)
+- [x] **🛑 PORTÃO STRESS TEST 4:**
+  - [x] 4.1 Latência FTS5: 1.000 buscas concorrentes com P95 < 40ms sobre chunks
+  - [x] 4.2 Context Budget: garantia de respeito estrito ao limite de tokens sem cortes abruptos
+  - [x] 4.3 RAG Triad Benchmark: Context Relevance (>90%), Groundedness (>95%), Answer Relevance (>95%)

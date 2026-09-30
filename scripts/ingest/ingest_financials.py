@@ -29,7 +29,6 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import urlencode
 
-import httpx
 from bs4 import BeautifulSoup
 
 sys.path.insert(0, str(Path(__file__).parent))

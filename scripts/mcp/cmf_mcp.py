@@ -11,6 +11,9 @@ Ferramentas disponíveis:
   buscar_movimentacoes_acionarias(rut)           → Art. 20 + Hechos Esenciales combinados
   buscar_financeiros(rut, periodo)               → dados financeiros IFRS por empresa/período
   buscar_serie_financeira(rut, conta, ...)       → série temporal de um campo financeiro
+  buscar_constitucion(rut)                       → dados de constituição legal
+  buscar_accionistas(rut, periodo, serie)        → 12 maiores acionistas / estrutura societária
+  buscar_directores(rut, tipo)                   → registro de directores e gerentes
   list_tables()                                  → lista tabelas do banco com contagem de linhas
   describe_table(table)                          → colunas e tipos de uma tabela
   query(sql, limit)                              → executa SELECT ad-hoc (somente leitura)
@@ -726,6 +729,384 @@ def query(sql: str, limit: int = 500) -> str:
         for r in rows
     ]
     return f"{header}\n{sep}\n" + "\n".join(data_lines) + f"\n\n({len(rows)} linhas)"
+
+
+def _resolve_rut(ident: str) -> str:
+    """Resolve ticker ou RUT para o RUT padrão da empresa."""
+    ident = ident.strip()
+    if not ident:
+        return ""
+    r = _sql("SELECT rut FROM companies_cl WHERE rut = ?", [ident])
+    if r:
+        return r[0]["rut"]
+    r = _sql("SELECT rut FROM companies_cl WHERE upper(ticker) = upper(?)", [ident])
+    if r:
+        return r[0]["rut"]
+    return ident
+
+
+@mcp.tool()
+def buscar_constitucion(rut: str) -> str:
+    """
+    Retorna dados de constituição legal de uma empresa por RUT ou Ticker.
+    Parâmetros:
+      rut — RUT no formato 89.862.200-2 ou Ticker (ex: SQM-B, COPEC)
+    """
+    target_rut = _resolve_rut(rut)
+    rows = _sql(
+        """
+        SELECT c.*, co.ticker as company_ticker, co.nome_cmf
+        FROM cmf_constitucion_legal c
+        JOIN companies_cl co ON co.rut = c.rut_empresa
+        WHERE c.rut_empresa = ?
+        """,
+        [target_rut],
+    )
+    if not rows:
+        return f"Dados de constituição legal não encontrados para '{rut}'."
+    r = rows[0]
+    lines = [
+        f"Empresa: {r['razon_social']} ({r['company_ticker']} — RUT: {r['rut_empresa']})",
+        "─" * 60,
+        f"Notaría:                     {r['notaria'] or '—'} ({r['ciudad_notaria'] or '—'})",
+        f"Data da Escritura:           {r['fecha_escritura'] or '—'}",
+        f"Registro de Comércio:        {r['registro_comercio_ciudad'] or '—'} | Fojas: {r['fojas'] or '—'} | Nro: {r['numero'] or '—'}",
+        f"Data de Registro:            {r['fecha_registro'] or '—'}",
+        f"Publicação Diário Oficial:   {r['publicacion_diario_oficial'] or '—'}",
+        f"Domicílio Estatutos:         {r['domicilio_estatutos'] or '—'}",
+        f"Organismo Autorizador:       {r['organismo_autorizo'] or '—'} (Dec/Res: {r['nro_decreto_resolucion'] or '—'})",
+    ]
+    return "\n".join(lines)
+
+
+@mcp.tool()
+def buscar_accionistas(rut: str, periodo: str = "", serie: str = "") -> str:
+    """
+    Retorna os maiores acionistas de uma empresa por RUT ou Ticker.
+    Parâmetros:
+      rut     — RUT (ex: 93.007.000-9) ou Ticker (ex: SQM-B)
+      periodo — YYYY-MM (se omitido, usa o período mais recente)
+      serie   — filtro por série de ações (ex: 'TOTAL', 'AA', 'B', etc.)
+    """
+    target_rut = _resolve_rut(rut)
+
+    if not periodo:
+        p_row = _sql("SELECT MAX(periodo) as p FROM cmf_accionistas WHERE rut_empresa = ?", [target_rut])
+        if p_row and p_row[0]["p"]:
+            periodo = p_row[0]["p"]
+        else:
+            return f"Nenhum registro de acionistas encontrado para '{rut}'."
+
+    filters = ["rut_empresa = ?", "periodo = ?"]
+    params = [target_rut, periodo]
+    if serie:
+        filters.append("serie = ?")
+        params.append(serie)
+
+    query_sql = f"""
+        SELECT ranking, nombre_accionista, serie, num_acciones_pagadas, pct_propiedad
+        FROM cmf_accionistas
+        WHERE {' AND '.join(filters)}
+        ORDER BY serie, ranking
+    """
+    rows = _sql(query_sql, params)
+    if not rows:
+        return f"Nenhum registro de acionistas para '{rut}' no período {periodo}."
+
+    lines = [f"Estrutura Acionária ({periodo}) — RUT: {target_rut}", "─" * 75]
+    lines.append(f"{'#':3} {'SÉRIE':6} {'%':>7} {'AÇÕES PAGAS':>16}  {'ACIONISTA'}")
+    lines.append("─" * 75)
+    for r in rows:
+        pct_str = f"{r['pct_propiedad']:.2f}%" if r['pct_propiedad'] is not None else "—"
+        acoes_str = f"{r['num_acciones_pagadas']:,.0f}" if r['num_acciones_pagadas'] is not None else "—"
+        lines.append(f"{r['ranking'] or 0:<3} {r['serie']:<6} {pct_str:>7} {acoes_str:>16}  {r['nombre_accionista']}")
+
+    return "\n".join(lines)
+
+
+@mcp.tool()
+def buscar_directores(rut: str, tipo: str = "") -> str:
+    """
+    Retorna o registro de diretores, gerentes e executivos de uma empresa por RUT ou Ticker.
+    Parâmetros:
+      rut  — RUT (ex: 93.007.000-9) ou Ticker (ex: SQM-B)
+      tipo — filtro: 'DIRECTOR', 'EJECUTIVO', 'LIQUIDADOR' (ou vazio para todos)
+    """
+    target_rut = _resolve_rut(rut)
+
+    filters = ["rut_empresa = ?"]
+    params = [target_rut]
+    if tipo:
+        filters.append("tipo_persona = ?")
+        params.append(tipo.upper())
+
+    query_sql = f"""
+        SELECT tipo_persona, rut_persona, nombre, cargo, cargo_ejecutivo_principal, fecha_nombramiento
+        FROM cmf_directores_ejecutivos
+        WHERE {' AND '.join(filters)}
+        ORDER BY tipo_persona, cargo
+    """
+    rows = _sql(query_sql, params)
+    if not rows:
+        return f"Nenhum membro de governança encontrado para '{rut}'."
+
+    lines = [f"Governança Corporativa (Diretoria e Executivos) — RUT: {target_rut}", "─" * 80]
+    lines.append(f"{'TIPO':9} {'CARGO':28} {'NOME':32} {'DATA':10}")
+    lines.append("─" * 80)
+    for r in rows:
+        cargo_disp = r['cargo_ejecutivo_principal'] or r['cargo']
+        lines.append(f"{r['tipo_persona']:<9} {cargo_disp[:28]:<28} {r['nombre'][:32]:<32} {r['fecha_nombramiento'] or '—':<10}")
+
+    return "\n".join(lines)
+
+
+@mcp.tool()
+def buscar_filiais(rut: str, periodo: str = "") -> str:
+    """
+    Retorna as filiais e subsidiárias com demonstrações financeiras (EEFF Filiales - pestania=33).
+    Parâmetros:
+      rut     — RUT (ex: 91.705.000-7) ou Ticker (ex: QUINENCO, FALABELLA)
+      periodo — Período opcional (ex: '2024-12')
+    """
+    target_rut = _resolve_rut(rut)
+    filters = ["rut_matriz = ?"]
+    params = [target_rut]
+    if periodo:
+        filters.append("periodo = ?")
+        params.append(periodo)
+
+    query_sql = f"""
+        SELECT periodo, nombre_filial, fecha_presentacion, link_download
+        FROM cmf_filiales_eeff
+        WHERE {' AND '.join(filters)}
+        ORDER BY periodo DESC, nombre_filial ASC
+    """
+    rows = _sql(query_sql, params)
+    if not rows:
+        return f"Nenhuma filial encontrada para '{rut}'" + (f" no período {periodo}." if periodo else ".")
+
+    lines = [f"Subsidiárias com EEFF Arquivadas — RUT Matriz: {target_rut}", "─" * 80]
+    lines.append(f"{'PERÍODO':9} {'DATA':10}  {'NOME DA FILIAL'}")
+    lines.append("─" * 80)
+    for r in rows:
+        lines.append(f"{r['periodo']:<9} {r['fecha_presentacion'] or '—':<10}  {r['nombre_filial']}")
+        lines.append(f"          Download: {r['link_download']}")
+
+    return "\n".join(lines)
+
+
+@mcp.tool()
+def buscar_actas(rut: str, tipo_junta: str = "", limit: int = 10) -> str:
+    """
+    Retorna o histórico de Atas de Juntas de Acionistas (Ordinárias e Extraordinárias).
+    Parâmetros:
+      rut        — RUT (ex: 93.007.000-9) ou Ticker (ex: SQM-B)
+      tipo_junta — 'Ordinaria' ou 'Extraordinaria' (ou vazio para ambas)
+      limit      — Quantidade máxima de registros (padrão: 10)
+    """
+    target_rut = _resolve_rut(rut)
+    filters = ["rut_empresa = ?", "categoria = 'junta'"]
+    params = [target_rut]
+    if tipo_junta:
+        filters.append("lower(tipo) LIKE ?")
+        params.append(f"%{tipo_junta.lower()}%")
+
+    query_sql = f"""
+        SELECT fecha, tipo, descripcion, link_download
+        FROM cmf_docs
+        WHERE {' AND '.join(filters)}
+        ORDER BY fecha DESC
+        LIMIT ?
+    """
+    params.append(limit)
+    rows = _sql(query_sql, params)
+    if not rows:
+        return f"Nenhuma ata de junta encontrada para '{rut}'."
+
+    lines = [f"Atas de Juntas de Acionistas — RUT: {target_rut}", "─" * 80]
+    for r in rows:
+        lines.append(f"• [{r['fecha']}] {r['tipo']}")
+        lines.append(f"  {r['descripcion']}")
+        lines.append(f"  Link: {r['link_download']}")
+    return "\n".join(lines)
+
+
+@mcp.tool()
+def buscar_transacoes_art12(rut: str = "", tipo_evento: str = "", limit: int = 15) -> str:
+    """
+    Retorna eventos de participação relevante sob o Artigo 12 da Ley 18.045
+    (cruzamento do limiar de 10%, variações em bloco de >= 5% ou fatos relevantes de controle).
+    Parâmetros:
+      rut         — RUT ou Ticker (opcional, vazio traz todas as empresas)
+      tipo_evento — Filtro: 'CRUZO_10_PCT', 'VARIACAO_5_PCT', 'HECHO_ESENCIAL_ART12' (ou vazio)
+      limit       — Quantidade máxima de registros (padrão: 15)
+    """
+    filters = []
+    params = []
+    if rut:
+        target_rut = _resolve_rut(rut)
+        filters.append("rut_empresa = ?")
+        params.append(target_rut)
+
+    if tipo_evento:
+        filters.append("tipo_evento = ?")
+        params.append(tipo_evento.upper())
+
+    where_sql = f"WHERE {' AND '.join(filters)}" if filters else ""
+    query_sql = f"""
+        SELECT ticker, periodo_atual, tipo_evento, nombre_accionista, delta_pct, pct_atual, descricao_evento
+        FROM cmf_art12_eventos
+        {where_sql}
+        ORDER BY periodo_atual DESC, abs(delta_pct) DESC
+        LIMIT ?
+    """
+    params.append(limit)
+    rows = _sql(query_sql, params)
+    if not rows:
+        return "Nenhum evento do Artigo 12 encontrado com os critérios fornecidos."
+
+    lines = ["Eventos Relevantes de Participação Acionária (Art. 12 Ley 18.045)", "─" * 80]
+    for r in rows:
+        ticker_str = f"[{r['ticker']}]" if r['ticker'] else ""
+        delta_str = f"({r['delta_pct']:+.2f}%)" if r['delta_pct'] else ""
+        lines.append(f"• {r['periodo_atual']} {ticker_str:<12} | {r['tipo_evento']}")
+        lines.append(f"  Acionista: {r['nombre_accionista']} {delta_str}")
+        lines.append(f"  Detalhe: {r['descricao_evento']}")
+    return "\n".join(lines)
+
+
+def _chunks_fts5_available() -> bool:
+    """Verifica se a tabela virtual FTS5 cmf_doc_chunks_fts existe e está acessível."""
+    try:
+        rows = _sql("SELECT 1 FROM cmf_doc_chunks_fts LIMIT 1")
+        return True
+    except Exception:
+        return False
+
+
+@mcp.tool()
+def buscar_trecho_analitico(
+    query: str,
+    rut: str = "",
+    tipo_doc: str = "",
+    periodo: str = "",
+    limit: int = 5,
+    max_tokens_budget: int = 2000,
+) -> str:
+    """
+    Busca trechos qualificados (chunks) de relatórios e documentos da CMF (Análisis Razonado, Memoria Anual, Atas).
+    Utiliza indexação FTS5 BM25 com metadados detalhados de citação (páginas de origem, empresa, período e seção).
+    Garante respeito estrito ao orçamento de tokens (Context Budget) para LLMs.
+
+    Parâmetros:
+      query             — Termo ou frase de pesquisa (ex: 'vendas de litio', 'capex', 'dividendos')
+      rut               — RUT ou Ticker opcional para filtrar por empresa
+      tipo_doc          — Filtro por tipo: 'analisis_razonado', 'memoria_anual', 'acta_junta' (ou vazio)
+      periodo           — Período opcional (ex: '2024-Q4', '2024')
+      limit             — Máximo de trechos a retornar (padrão: 5, máx: 15)
+      max_tokens_budget — Orçamento máximo de tokens no contexto retornado (padrão: 2000)
+    """
+    lim = max(1, min(int(limit), 15))
+    budget = int(max_tokens_budget)
+
+    filters = []
+    params = []
+    if rut:
+        target_rut = _resolve_rut(rut)
+        filters.append("c.rut_empresa = ?")
+        params.append(target_rut)
+
+    if tipo_doc:
+        filters.append("c.tipo_doc = ?")
+        params.append(tipo_doc)
+
+    if periodo:
+        filters.append("c.periodo LIKE ?")
+        params.append(f"{periodo}%")
+
+    if _chunks_fts5_available():
+        # Sanitiza query para FTS5: remove pontuações perigosas se não for sintaxe explícita
+        sanitized_query = query.replace("'", " ").replace('"', " ").replace(";", " ")
+        terms = [t.strip() for t in sanitized_query.split() if t.strip()]
+        fts_match = " AND ".join(terms) if terms else query
+
+        fts_where = ["cmf_doc_chunks_fts MATCH ?"] + filters
+        fts_params = [fts_match] + params
+
+        query_sql = f"""
+            SELECT c.id, c.rut_empresa, c.ticker, c.tipo_doc, c.periodo,
+                   c.pagina_inicio, c.pagina_fim, c.secao, c.texto, c.token_count,
+                   bm25(cmf_doc_chunks_fts) as rank
+            FROM cmf_doc_chunks_fts fts
+            JOIN cmf_doc_chunks c ON c.rowid = fts.rowid
+            WHERE {' AND '.join(fts_where)}
+            ORDER BY rank ASC
+            LIMIT ?
+        """
+        fts_params.append(lim)
+        rows = _sql(query_sql, fts_params)
+        fonte = "FTS5 BM25"
+    else:
+        # Fallback LIKE
+        like_where = ["lower(c.texto) LIKE ?"] + filters
+        like_params = [f"%{query.lower()}%"] + params
+        query_sql = f"""
+            SELECT c.id, c.rut_empresa, c.ticker, c.tipo_doc, c.periodo,
+                   c.pagina_inicio, c.pagina_fim, c.secao, c.texto, c.token_count
+            FROM cmf_doc_chunks c
+            WHERE {' AND '.join(like_where)}
+            ORDER BY c.periodo DESC
+            LIMIT ?
+        """
+        like_params.append(lim)
+        rows = _sql(query_sql, like_params)
+        fonte = "LIKE"
+
+    if not rows:
+        return f"Nenhum trecho analítico encontrado para a busca '{query}' com os filtros informados."
+
+    lines = [f"Resultados da Busca Analítica — [{len(rows)} trechos via {fonte}]", "═" * 80]
+    total_tokens_consumed = 0
+
+    for idx, r in enumerate(rows, 1):
+        chunk_tokens = r.get("token_count") or (len(r["texto"].split()))
+        if total_tokens_consumed + chunk_tokens > budget:
+            remaining_tokens = budget - total_tokens_consumed
+            if remaining_tokens >= 50 and idx == 1:
+                words = r["texto"].split()[:remaining_tokens]
+                r["texto"] = " ".join(words) + "\n[... trecho truncado para respeitar teto de tokens ...]"
+                chunk_tokens = len(words)
+                total_tokens_consumed += chunk_tokens
+
+                ticker_disp = f"[{r['ticker']}] " if r.get("ticker") else ""
+                doc_disp = r.get("tipo_doc") or "Documento"
+                periodo_disp = f" ({r['periodo']})" if r.get("periodo") else ""
+                p_inicio = r.get("pagina_inicio") or "?"
+                p_fim = r.get("pagina_fim") or "?"
+                pag_disp = f"Pág. {p_inicio}" if p_inicio == p_fim else f"Págs. {p_inicio}–{p_fim}"
+                secao_disp = f" | Seção: {r['secao']}" if r.get("secao") else ""
+
+                lines.append(f"\n── [{idx}/{len(rows)}] {ticker_disp}{doc_disp}{periodo_disp} — {pag_disp}{secao_disp} ──")
+                lines.append(f"Citação ID: {r['id']} | Tokens: ~{chunk_tokens}")
+                lines.append(r["texto"].strip())
+
+            lines.append(f"\n[Aviso: Orçamento de contexto atingido ({total_tokens_consumed}/{budget} tokens). Chunks restantes omitidos.]")
+            break
+
+        total_tokens_consumed += chunk_tokens
+        ticker_disp = f"[{r['ticker']}] " if r.get("ticker") else ""
+        doc_disp = r.get("tipo_doc") or "Documento"
+        periodo_disp = f" ({r['periodo']})" if r.get("periodo") else ""
+        p_inicio = r.get("pagina_inicio") or "?"
+        p_fim = r.get("pagina_fim") or "?"
+        pag_disp = f"Pág. {p_inicio}" if p_inicio == p_fim else f"Págs. {p_inicio}–{p_fim}"
+        secao_disp = f" | Seção: {r['secao']}" if r.get("secao") else ""
+
+        lines.append(f"\n── [{idx}/{len(rows)}] {ticker_disp}{doc_disp}{periodo_disp} — {pag_disp}{secao_disp} ──")
+        lines.append(f"Citação ID: {r['id']} | Tokens: ~{chunk_tokens}")
+        lines.append(r["texto"].strip())
+
+    return "\n".join(lines)
 
 
 if __name__ == "__main__":

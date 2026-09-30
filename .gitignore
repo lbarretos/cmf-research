@@ -12,6 +12,8 @@ venv/
 data/*.db
 data/*.db-wal
 data/*.db-shm
+data/*.jsonl
+data/*.json
 
 # Logs dos launchd jobs
 logs/
