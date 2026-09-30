@@ -49,7 +49,8 @@ def extract_pdf_pages_streaming(
         for p_idx in range(num_pages):
             p = reader.pages[p_idx]
             txt = p.extract_text() or ""
-            txt_clean = txt.strip()
+            # Sanitiza caracteres surrogates inválidos para utf-8
+            txt_clean = txt.encode("utf-8", "ignore").decode("utf-8").strip()
             total_chars += len(txt_clean)
             pages.append((p_idx + 1, txt_clean))
 
