@@ -98,19 +98,21 @@ Para configurar manualmente, adicione ao `~/.claude.json`:
 {
   "mcpServers": {
     "cmf-research": {
-      "command": "python",
-      "args": ["/caminho/absoluto/scripts/mcp/cmf_mcp.py"],
+      "command": "/Library/Frameworks/Python.framework/Versions/3.14/bin/python3",
+      "args": ["/Users/lucasbarreto/Documents/Coding/cmf-research/scripts/mcp/cmf_mcp.py"],
       "env": {
-        "SQLITE_PATH": "/caminho/absoluto/data/cmf_research.db"
+        "SQLITE_PATH": "/Users/lucasbarreto/Documents/Coding/cmf-research/data/cmf_research.db"
       }
     }
   }
 }
 ```
 
-Ferramentas disponíveis: `listar_empresas`, `buscar_documentos`, `ler_documento`,
-`buscar_texto` (full-text em PDFs extraídos), `buscar_sancoes`, `buscar_transacoes`
-(Art. 20 insider trading), `buscar_movimentacoes_acionarias` (Art. 20 + Hechos combinados).
+Ferramentas disponíveis (18 ferramentas):
+- **RAG & Docs:** `buscar_trecho_analitico` (BM25 FTS5 com citação de página), `buscar_documentos`, `ler_documento`, `buscar_texto`.
+- **Governança & Cadastro:** `buscar_constitucion`, `buscar_directores`, `buscar_accionistas`, `buscar_filiais`, `buscar_actas`.
+- **Finanças & Eventos:** `buscar_financeiros`, `buscar_serie_financeira`, `buscar_transacoes` (Art. 20), `buscar_movimentacoes_acionarias`, `buscar_transacoes_art12`, `buscar_sancoes`.
+- **Inspeção:** `listar_empresas`, `list_tables`, `describe_table`, `query`.
 
 ## Como adicionar uma nova empresa
 
@@ -147,7 +149,7 @@ O script:
 - Ingesta Acta Ordinária + Extraordinária (pestania=78/79)
 - (com `--extract-ata`) Baixa o PDF e salva texto em `texto_extraido`
 
-### 4. Os launchd jobs incluem a empresa automaticamente no próximo ciclo.
+### 4. O agendamento semanal inclui a empresa automaticamente no próximo ciclo.
 
 ---
 
@@ -155,27 +157,30 @@ O script:
 
 ```
 CMF Portal (Chile)
-  ├── Hechos Esenciales (15 anos) ──→ ingest_hechos.py ──────→┐
-  ├── Art. 20 Insider Trading (10a) → ingest_art20.py ────────→│
-  ├── Sanciones (10 anos) ──────────→ ingest_sanciones.py ────→│ ./data/cmf_research.db
-  ├── Actas de Juntas ─────────────→ ingest_actas.py ─────────→│ (SQLite, sem limite)
-  └── Estados Financeiros ─────────→ ingest_financials.py ────→│
-                                                               ┘
-                                                               ↓
-                                                        cmf_mcp.py (stdio)
-                                                               ↓
-                                                     Claude Code (~/.claude.json)
+  ├── 1. Hechos Esenciales (15 anos) ──→ ingest_hechos.py ────────┐
+  ├── 2. Constitución Legal ───────────→ ingest_constitucion.py ──┤
+  ├── 3. Análisis Razonado (MD&A) ─────→ ingest_analisis_... ─────┤
+  ├── 4. Estados Financeiros IFRS ─────→ ingest_financials.py ────┤
+  ├── 5. Acionistas (12 maiores / trim)→ ingest_accionistas.py ───┤
+  ├── 6. Filiais e EEFF ───────────────→ ingest_filiales.py ──────┤ data/cmf_research.db
+  ├── 7. Diretores e Executivos ───────→ ingest_directores.py ────┤ (SQLite WAL mode)
+  ├── 8. Memorias Anuais ──────────────→ ingest_memorias.py ──────┤ 103k+ chunks FTS5
+  ├── 9. Actas de Juntas ──────────────→ ingest_actas.py ─────────┤
+  ├── Art. 20 Insider Trading ─────────→ ingest_art20.py ─────────┤
+  ├── Sanciones CMF ───────────────────→ ingest_sanciones.py ─────┤
+  └── Art. 12 Limiar 10% / Bloco 5% ───→ detect_art12.py ─────────┘
+                                                │
+                                                ▼
+                                        cmf_mcp.py (stdio)
+                                                │
+                         ┌──────────────────────┼──────────────────────┐
+                         ▼                      ▼                      ▼
+                   Claude Code           Claude Desktop         Antigravity IDE
+                 (~/.claude.json)     (claude_desktop_config)   (mcp_config.json)
 
-Automação local (macOS launchd):
-  09:00 seg–sex  → ingest_hechos.py
-  09:05 seg–sex  → ingest_art20.py
-  09:10 segunda  → ingest_sanciones.py
-  09:15 dia-1    → ingest_actas.py
-  10:00 trimestral → ingest_financials.py
-
-Setup nova máquina:
-  git clone → ./setup.sh → 10 min
-  Ingest inicial: ~2-3h (roda sozinho em background)
+Automação local unificada (macOS launchd):
+  Segunda-feira 09:00 (e a cada 4 h com --se-vencido) → bash scripts/update_weekly.sh
+  Status do agendamento: bash scripts/install_weekly_launchd.sh --status
 ```
 
 **Decisões de design importantes:**

@@ -1,235 +1,214 @@
 # CMF Research Database
 
-Pipeline local para coleta e armazenamento de eventos regulatórios de empresas abertas chilenas (CMF / Bolsa de Santiago). Acompanha **Hechos Esenciales**, **Sanciones**, **Art. 20 insider trading**, **Actas de Juntas** e **dados financeiros IFRS** para uma watchlist de 91 empresas.
+Pipeline local de dados e motor de inteligência analítica sobre empresas abertas chilenas listadas na Bolsa de Santiago e reguladas pela **Comisión para el Mercado Financiero (CMF Chile)**. 
+
+Cobre **9 seções regulatórias completas da CMF**, dados cadastrais/notariais, governança corporativa, histórico acionário detalhado por séries, transações societárias (Art. 12 e Art. 20), demonstrações contábeis IFRS padronizadas e uma **Engine RAG de alta fidelidade** com mais de 100 mil chunks de relatórios anuais e análises razoáveis indexados em BM25/FTS5 com citação de página.
 
 Projeto irmão de [cvm-research](https://github.com/lbarretos/cvm-research) (Brasil/CVM).
 
-> **Backend:** SQLite local (`data/cmf_research.db`) — sem cloud, sem custos, sem limite de storage.
-
-## O que coleta
-
-| Fonte | Frequência | O que armazena |
-|---|---|---|
-| CMF — Hechos Esenciales | Seg–sex 09:00 | Data, tipo, descrição, link PDF (15 anos de histórico) |
-| CMF — Art. 20 insider | Seg–sex 09:05 | Comprador/vendedor, relação, ações, valor |
-| CMF — Sanciones | Segunda 09:10 | Data, entidade, tipo, valor (CLP + UF) |
-| CMF — Actas de Juntas | Dia 1 de cada mês | Ata ordinária e extraordinária mais recentes |
-| CMF — Dados financeiros | Trimestral | Balanço IFRS: receita, lucro, ativos, caixa, dívida |
-| Extração de PDFs | Sob demanda | Texto completo dos arquivos PDF |
+> **Backend:** 100% SQLite local (`data/cmf_research.db`) em modo WAL — sem nuvem, sem custos de API externa, dados persistidos localmente.
 
 ---
 
-## Guia de inicialização (nova máquina)
+## 1. O que Coleta (9 Seções CMF + Eventos Regulatórios)
 
-### Opção A — setup em um comando (~10 min)
+| Seção CMF | Portal CMF | Tabela SQLite | O que armazena |
+|---|---|---|---|
+| **Constituição Legal** | `pestania=2` | `cmf_constitucion_legal` | Escritura pública, Notaría, Fojas, Nro Registro de Comércio, Diário Oficial, autorizações. |
+| **Hechos Esenciales** | `pestania=1` | `cmf_docs` | 15 anos de comunicados de fatos relevantes com links diretos para PDF e texto extraído. |
+| **Análisis Razonado (MD&A)** | `pestania=3` | `cmf_docs` & `cmf_doc_chunks` | Relatórios de análise da administração trimestrais, segmentados em janelas de 600 tokens com página. |
+| **Estados Financeiros IFRS** | `pestania=3` | `cmf_financials` & `cmf_demonstrativos` | DRE, Balanço Patrimonial e DFC completos, contas IFRS padronizadas de 2017 a 2026. |
+| **Estrutura Acionária** | `pestania=5` / `pestania=21` | `cmf_accionistas` | 12 maiores acionistas por fechamento (trimestral/anual), número de ações, percentual e série (A, B, AA). |
+| **Filiais e Coligadas** | `pestania=33` | `cmf_filiales_eeff` | Subsidiárias com demonstrações financeiras próprias arquivadas na CMF e links de download. |
+| **Governança & Executivos** | `pestania=46` / `pestania=47` | `cmf_directores_ejecutivos` | Composição completa do conselho de administração e gerentes de primeira linha com data de nomeação. |
+| **Memorias Anuais** | `pestania=49` | `cmf_docs` & `cmf_doc_chunks` | Relatórios anuais integrais (2018–2025), extraídos e indexados para busca analítica com página exata. |
+| **Atas de Assembleias** | `pestania=78` / `pestania=79` | `cmf_docs` | Atas Ordinárias e Extraordinárias com deliberações de dividendos, aumento de capital e estatutos. |
+| **Insider Trading (Art. 20)** | Módulo Art. 20 | `cmf_art20` | Transações de diretores, gerentes e controladores (compra, venda, volume, preço). |
+| **Sanções CMF** | Sanciones | `cmf_sanciones` | Histórico de multas regulatórias aplicadas pela CMF em CLP e UF. |
+| **Eventos Artigo 12** | Ley 18.045 | `cmf_art12_eventos` | Detecção algorítmica de cruzamentos de limiar de 10% e transações em blocos de 5% de ações. |
 
-```bash
-git clone https://github.com/lbarretos/cmf-research.git
-cd cmf-research
-./setup.sh
+---
+
+## 2. Ferramentas MCP (18 Ferramentas Universais)
+
+O servidor MCP (`scripts/mcp/cmf_mcp.py`) disponibiliza 18 ferramentas com suporte a **resolução universal de identificadores** (aceita Ticker oficial como `FALABELLA`, `SQM`, `CENCOSUD`, RUT formatado `93.007.000-9` ou apelidos):
+
+### RAG & Documentos
+* `buscar_trecho_analitico(query, rut, tipo_doc, periodo, limit, max_tokens_budget)`: Busca textual avançada via FTS5 BM25 sobre chunks com metadados de página e respeita estritamente o orçamento de tokens.
+* `buscar_documentos(rut, desde, ate, tipo, categoria, limit)`: Consulta Hechos Esenciales e relatórios da CMF por empresa, data e categoria temática.
+* `ler_documento(doc_id)`: Recupera a íntegra do texto extraído de um documento específico pelo seu ID.
+* `buscar_texto(termo, rut, limit)`: Busca lexical rápida via FTS5 ou LIKE em PDFs extraídos.
+
+### Governança & Cadastro
+* `buscar_constitucion(rut)`: Consulta notaria, data da escritura, registro de comércio e decreto de autorização.
+* `buscar_directores(rut, tipo)`: Retorna lista de conselheiros (Directorio) e gerentes executivos principais.
+* `buscar_accionistas(rut, periodo, serie)`: Retorna os maiores acionistas por período e distribuição por classes de ações.
+* `buscar_filiais(rut, periodo)`: Lista subsidiárias registradas com balanços arquivados na CMF.
+* `buscar_actas(rut, tipo_junta, limit)`: Localiza atas de assembleias ordinárias ou extraordinárias.
+
+### Finanças & Transações
+* `buscar_financeiros(rut, periodo)`: Dados sintéticos consolidados (Receita, EBITDA, Lucro Líquido, Caixa, Dívida Líquida, Capex).
+* `buscar_serie_financeira(rut, conta, desde, ate, tipo)`: Série histórica de qualquer linha contábil IFRS (ex: "Ingresos de actividades ordinarias").
+* `buscar_transacoes(rut, desde, ate, tipo, categoria, limit)`: Transações de insiders (Art. 20) com cargo, preço e quantidade.
+* `buscar_movimentacoes_acionarias(rut, desde, ate, limit)`: Combina transações Art. 20 com Hechos Esenciales acionários.
+* `buscar_transacoes_art12(rut, tipo_evento, limit)`: Eventos regulatórios de limiar acionário (entradas/saídas de bloco relevante).
+* `buscar_sancoes(rut)`: Processos sancionatórios e multas em UF aplicadas pela CMF.
+
+### Inspeção de Dados
+* `listar_empresas()`: Catálogo das 91 empresas chilenas acompanhadas na watchlist.
+* `list_tables()`: Relação das tabelas e quantidade de registros no banco SQLite local.
+* `describe_table(table)`: Estrutura de colunas, tipos e índices de uma tabela.
+* `query(sql, limit)`: Execução de consultas SQL `SELECT` arbitrárias (somente leitura).
+
+---
+
+## 3. Conexão MCP nos Clientes de IA
+
+### Claude Code (`~/.claude.json`)
+```json
+{
+  "mcpServers": {
+    "cmf-research": {
+      "type": "stdio",
+      "command": "/Library/Frameworks/Python.framework/Versions/3.14/bin/python3",
+      "args": [
+        "/Users/lucasbarreto/Documents/Coding/cmf-research/scripts/mcp/cmf_mcp.py"
+      ],
+      "env": {
+        "SQLITE_PATH": "/Users/lucasbarreto/Documents/Coding/cmf-research/data/cmf_research.db"
+      }
+    }
+  }
+}
 ```
 
-O `setup.sh` faz tudo: instala deps, cria banco SQLite, executa migrations, popula a watchlist, instala os launchd jobs e configura o MCP no Claude Code.
+### Claude Desktop (`claude_desktop_config.json`)
+Adicionado em `~/Library/Application Support/Claude/claude_desktop_config.json`:
+```json
+{
+  "mcpServers": {
+    "cmf-research": {
+      "command": "/Library/Frameworks/Python.framework/Versions/3.14/bin/python3",
+      "args": [
+        "/Users/lucasbarreto/Documents/Coding/cmf-research/scripts/mcp/cmf_mcp.py"
+      ],
+      "env": {
+        "SQLITE_PATH": "/Users/lucasbarreto/Documents/Coding/cmf-research/data/cmf_research.db"
+      }
+    }
+  }
+}
+```
 
-### Opção B — passo a passo
+### Antigravity IDE & Cursor
+- **Antigravity:** Registrado em `~/.gemini/config/mcp_config.json` e integrado com lazy-loading de ferramentas.
+- **Cursor:** Configurado em `.cursor/mcp.json`.
+
+---
+
+## 4. Engine RAG & Chunking
+
+1. **Chunking Estruturado:**
+   - Janelas deslizantes de **600 tokens** (aproximadamente 2.400 caracteres) com overlap de **100 tokens**.
+   - Preservação estrita dos números de página original (`pagina_inicio`, `pagina_fim`) e seções detectadas.
+   - Streaming em baixa memória via `pypdf`, com fallback OCR suave para páginas escaneadas.
+2. **Indexação FTS5 (BM25):**
+   - Tabela virtual `cmf_doc_chunks_fts` com pesos por conteúdo e cabeçalhos de seção.
+   - Latência sub-10ms em mais de 100.000 chunks indexados.
+3. **Exportador para Bancos Vetoriais:**
+   - `scripts/export/export_rag.py` permite exportar chunks para **ChromaDB**, **Qdrant**, **LlamaIndex** ou arquivo **JSONL**.
 
 ```bash
-# 1. Clonar e entrar no projeto
-git clone https://github.com/lbarretos/cmf-research.git
-cd cmf-research
-
-# 2. Instalar dependências Python
-pip install -r requirements.txt
-# Para rodar os testes localmente (fpdf2, pytest):
-pip install -r requirements-dev.txt
-
-# 3. Criar o banco SQLite e as tabelas
-python scripts/run_migrations.py
-# → cria data/cmf_research.db com todas as 7 tabelas
-
-# 4. Popular a watchlist (91 empresas)
-python scripts/seed_companies.py
-
-# 5. (Opcional) Configurar caminho do banco no .env
-cp .env.example .env
-# Por padrão usa ./data/cmf_research.db — edite só se quiser outro caminho
+# Exportar base para JSONL compatível com vector databases
+python scripts/export/export_rag.py --format jsonl --output chunks_export.jsonl
 ```
 
 ---
 
-## Baixar o primeiro conjunto de dados
+## 5. Sincronização e Automação Recorrente (macOS Launchd)
 
-Rode os ingests em background. O conjunto completo leva ~2–3h.
+Para manter a base de dados sincronizada automaticamente sem intervenção manual, o projeto utiliza um orquestrador semanal com controle atômico de lock e verificação de vencimento:
 
 ```bash
-# 15 anos de Hechos Esenciales para todas as 91 empresas (~2h)
-python scripts/ingest/ingest_hechos.py &
+# Instalar ou atualizar o agendamento semanal no launchd
+bash scripts/install_weekly_launchd.sh
 
-# Art. 20 insider trading (~30 min)
-python scripts/ingest/ingest_art20.py &
+# Verificar o estado atual e último sucesso
+bash scripts/install_weekly_launchd.sh --status
 
-# Sanciones CMF (~5 min)
-python scripts/ingest/ingest_sanciones.py &
+# Forçar uma execução de atualização imediata
+bash scripts/install_weekly_launchd.sh --run-now
 
-# Actas de Juntas (~15 min)
-python scripts/ingest/ingest_actas.py &
-
-# Dados financeiros IFRS — últimos 10 anos por empresa (~1h)
-python scripts/ingest/ingest_financials.py &
-
-# Aguardar todos terminarem
-wait && echo "Ingest completo"
+# Desinstalar o agendamento
+bash scripts/install_weekly_launchd.sh --uninstall
 ```
 
-Se você já tem dados em outro banco (Neon PostgreSQL), pode migrar preservando os PDFs extraídos:
-```bash
-# Adicionar NEON_DATABASE_URL ao .env, depois:
-python scripts/migrate_neon_to_sqlite.py --dry-run   # prévia
-python scripts/migrate_neon_to_sqlite.py              # executa
-```
+O script `scripts/update_weekly.sh` roda de forma incremental e ordenada:
+1. `seed_companies.py` (watchlist de 91 empresas)
+2. `ingest_hechos.py` (novos Hechos Esenciales)
+3. `ingest_art20.py` (novas transações de insiders)
+4. `ingest_sanciones.py` (novas sanções publicadas)
+5. `ingest_actas.py` (novas atas de assembleias)
+6. `ingest_financials.py` (demonstrativos trimestrais)
+7. `ingest_constitucion.py` (atualizações societárias)
+8. `ingest_directores.py` (renovações de diretoria)
+9. `ingest_filiales.py` (novas filiais)
+10. `ingest_accionistas.py` (fechamentos acionários)
+11. `detect_art12.py` (detecção de compras/vendas de blocos)
+12. `extract_docs.py` (extração de texto de novos documentos)
+13. `PRAGMA wal_checkpoint(TRUNCATE)` (limpeza e compactação do WAL do SQLite)
 
 ---
 
-## Ativar sincronização automática local
-
-A sincronização usa **launchd** (macOS) — sem GitHub Actions, sem internet além do portal CMF.
-
-```bash
-# Instalar todos os jobs (5 jobs)
-python scripts/setup_launchd.py
-
-# Verificar estado
-python scripts/setup_launchd.py --status
-
-# Remover (se quiser desativar)
-python scripts/setup_launchd.py --uninstall
-```
-
-**Agendamento configurado:**
-
-| Job | Quando | Script |
-|---|---|---|
-| ingest-hechos | Seg–sex 09:00 | `ingest_hechos.py` |
-| ingest-art20 | Seg–sex 09:05 | `ingest_art20.py` |
-| ingest-sanciones | Segunda 09:10 | `ingest_sanciones.py` |
-| ingest-actas | Dia 1 de cada mês 09:15 | `ingest_actas.py` |
-| ingest-financials | Trimestral 10:00 | `ingest_financials.py` |
-
-Os jobs só rodam se o Mac estiver ligado no horário. Os logs ficam em `logs/`.
-
----
-
-## MCP para Claude Code
-
-Após o `./setup.sh`, o MCP já está configurado no `~/.claude.json`. Reinicie o Claude Code para ativar.
-
-Em uma máquina nova com Claude Code instalado, você também pode rodar o comando `/install` diretamente no chat — ele guia todo o setup automaticamente.
-
-Para configurar manualmente:
-```bash
-jq '.mcpServers["cmf-research"] = {
-  "command": "/usr/local/bin/python3",
-  "args": ["/caminho/cmf-research/scripts/mcp/cmf_mcp.py"],
-  "env": {"SQLITE_PATH": "/caminho/cmf-research/data/cmf_research.db"}
-}' ~/.claude.json > /tmp/tmp.json && mv /tmp/tmp.json ~/.claude.json
-```
-
-**Ferramentas disponíveis no MCP:**
-
-| Ferramenta | O que faz |
-|---|---|
-| `listar_empresas` | Lista as empresas da watchlist |
-| `buscar_documentos` | Busca Hechos Esenciales por RUT, tipo ou categoria temática |
-| `ler_documento` | Lê o texto extraído de um PDF pelo ID |
-| `buscar_texto` | Busca full-text em PDFs extraídos (FTS5 ou LIKE) |
-| `buscar_sancoes` | Sanções regulatórias por empresa ou geral |
-| `buscar_transacoes` | Art. 20 insider trading por empresa |
-| `buscar_movimentacoes_acionarias` | Combina Art. 20 + Hechos accionários |
-| `buscar_financeiros` | Dados IFRS por empresa e período (receita, EBITDA, capex…) |
-| `list_tables` | Lista tabelas do banco com contagem de linhas |
-| `describe_table` | Descreve colunas e índices de uma tabela |
-| `query` | Executa SELECT arbitrário (somente leitura) |
-
----
-
-## Estrutura do projeto
+## 6. Estrutura do Repositório
 
 ```
-data/                    # Banco SQLite local (no .gitignore — não vai pro GitHub)
-  cmf_research.db
-logs/                    # Logs dos launchd jobs (no .gitignore)
-migrations/
-  sqlite/                # 12 migrations SQLite (idempotentes)
+data/
+  cmf_research.db              # Banco SQLite local (modo WAL)
+migrations/sqlite/             # 21 migrations SQL idempotentes
 scripts/
-  ingest/
-    ingest_hechos.py          # Hechos Esenciales (15 anos)
-    ingest_art20.py           # Art. 20 insider trading
-    ingest_sanciones.py       # Sanciones CMF
-    ingest_actas.py           # Actas de Juntas
-    ingest_financials.py      # Dados financeiros IFRS (DRE+Balanço+DFC)
-    extract_docs.py           # Extração de texto de PDFs
-    extract_sanciones_monto.py # Valores de multa em UF
-    seed_company.py           # Bootstrap de uma nova empresa
-    classify_hechos.py        # Classificação temática automática
-    utils.py                  # Conexão SQLite, watchlist, upsert
-  launchd/               # Templates de plist para macOS
+  ingest/                      # Scrapers das seções regulatórias da CMF
+    ingest_constitucion.py
+    ingest_accionistas.py
+    ingest_directores.py
+    ingest_filiales.py
+    ingest_memorias.py
+    ingest_analisis_razonado.py
+    ingest_hechos.py
+    ingest_art20.py
+    ingest_sanciones.py
+    ingest_actas.py
+    ingest_financials.py
+    extract_docs.py
+    chunking.py                # Engine de chunking estruturado 600t/100o
+  analysis/
+    detect_art12.py            # Detector de limiares acionários (Art. 12)
+  export/
+    export_rag.py              # Exportador RAG para Chroma/Qdrant/JSONL
   mcp/
-    cmf_mcp.py           # MCP server (11 ferramentas)
-  preflight/
-    check_cmf_portal.py  # Verifica acesso ao portal CMF
-  migrate_neon_to_sqlite.py  # Migração Neon → SQLite
-  setup_launchd.py       # Instala/remove launchd jobs
-  run_migrations.py
-  seed_companies.py
-.claude/
-  commands/
-    install.md           # /install — setup guiado via Claude Code
-setup.sh                 # Setup completo em um comando (~10 min)
-watchlist_cl.csv         # 88+ empresas (RUT, ticker, setor)
-.env.example             # Template de configuração
-CLAUDE.md                # Referência técnica (schema, queries, endpoints CMF)
-TODOS.md                 # Backlog de melhorias
-tests/
-  test_mcp_tools.py      # 39 testes das 11 ferramentas MCP
+    cmf_mcp.py                 # Servidor MCP stdio com 18 ferramentas
+  update_weekly.sh             # Orquestrador semanal completo
+  install_weekly_launchd.sh    # Instalador do launchd no macOS
+tests/                         # Suíte de testes (126 testes de estresse e validação)
+  test_stress_gate0.py         # Portão 0: Concorrência SQLite WAL e resiliência HTTP
+  test_stress_gate1.py         # Portão 1: Idempotência, multi-séries e Text-to-SQL
+  test_stress_gate2.py         # Portão 2: Streaming de memória, resiliência e OCR
+  test_stress_gate3.py         # Portão 3: Holdings complexas e benchmark Art. 12
+  test_stress_gate4.py         # Portão 4: Latência FTS5, context budget e RAG Triad
+  test_mcp_tools.py            # Testes unitários das ferramentas MCP
 ```
 
-## Schema do banco
+---
 
-**Tabelas:**
+## 7. Suíte de Testes
 
-```
-companies_cl        — watchlist (rut PK, ticker, nome_cmf, setor, status)
-company_aliases     — nomes alternativos para matching de sanções
-cmf_docs            — documentos (id, rut_empresa, fecha, tipo, descripcion,
-                                  link_download, texto_extraido, extracao_falhou,
-                                  categoria)  ← tema: dividendo|junta|m_a|...
-cmf_ingest_state    — data do último ingest por empresa (runs incrementais)
-cmf_sanciones       — sanções (entidade, fecha, tipo, monto_clp, monto_uf,
-                                rut_empresa_watchlist, es_watchlist)
-cmf_art20           — transações insider (comprador/vendedor, relação, ações, valor)
-cmf_financials      — dados IFRS agregados (periodo, receita, ebitda, lucro_liq,
-                                             total_ativo, divida_liq, caixa, capex)
-cmf_demonstrativos  — todos os rótulos IFRS linha a linha (DRE + Balanço + DFC)
-```
-
-**Views de pivô (leitura analítica):**
-
-```
-vw_dre_cl      — DRE por empresa/período: receita, ebit, da, ebitda, lucro_liq
-vw_balanco_cl  — Balanço: caixa, ativo_circ, total_ativo, divida_cp/lp, patrimônio
-vw_dfc_cl      — DFC: fcf_operacional, capex, fcf_livre, da
-```
-
-## Adicionar uma empresa
+Todos os testes podem ser executados via pytest:
 
 ```bash
-python scripts/ingest/seed_company.py \
-  --ticker SAAM \
-  --rut 76.196.718-5 \
-  --nome "SOCIEDAD MATRIZ SAAM S.A." \
-  --setor "Portuario/Logistica"
+pytest -v
+# 126 passed in ~40s
 ```
 
-## License
+## Licença
 
 MIT

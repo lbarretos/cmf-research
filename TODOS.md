@@ -61,3 +61,19 @@
   - [x] 4.1 Latência FTS5: 1.000 buscas concorrentes com P95 < 40ms sobre chunks
   - [x] 4.2 Context Budget: garantia de respeito estrito ao limite de tokens sem cortes abruptos
   - [x] 4.3 RAG Triad Benchmark: Context Relevance (>90%), Groundedness (>95%), Answer Relevance (>95%)
+
+---
+
+## Operação & Produção
+- [x] **Orquestrador Semanal Unificado:** `scripts/update_weekly.sh` com lock atômico, verificação de rede, rotação de logs e checkpoint WAL
+- [x] **Agendamento macOS Launchd:** `scripts/install_weekly_launchd.sh` (com.cmf-research.weekly-update, substitui plists legados)
+- [x] **Conexões MCP Multi-Cliente:** Claude Code, Claude Desktop, Antigravity IDE e Cursor configurados
+- [x] **Skill CMF Research:** `SKILL.md` replicada e sincronizada globalmente no Claude
+- [x] **Atualização da Documentação:** `README.md` e `CLAUDE.md` atualizados para 18 ferramentas e 9 seções
+
+---
+
+## Backlog / Tarefas Futuras
+- [ ] **Carga Residual de Análisis Razonado:** 12 empresas concluídas de 2018 a 2025; executar restante da watchlist quando demandado (`python scripts/ingest/ingest_analisis_razonado.py --desde-ano 2018 --ate-ano 2025`).
+- [ ] **OCR de PDFs Escaneados com Falha:** Processar os 47 PDFs antigos com OCR via `pytesseract`.
+
