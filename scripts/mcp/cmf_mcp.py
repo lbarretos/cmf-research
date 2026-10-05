@@ -95,6 +95,7 @@ def buscar_documentos(
                   accionario | credito | outro
       limit     — máximo de resultados (padrão: 50)
     """
+    rut = _resolve_rut(rut)
     filters = []
     params: list = [rut, desde, ate]
     if tipo:
@@ -173,6 +174,35 @@ def _table_exists(table: str) -> bool:
         [table],
     )
     return bool(rows)
+
+
+def _resolve_rut(ident: str) -> str:
+    """Resolve ticker, alias ou RUT para o RUT padrão da empresa."""
+    ident = (ident or "").strip()
+    if not ident:
+        return ""
+    # 1. Se já é um RUT direto
+    r = _sql("SELECT rut FROM companies_cl WHERE rut = ?", [ident])
+    if r:
+        return r[0]["rut"]
+    # 2. Busca por ticker exato
+    r = _sql("SELECT rut FROM companies_cl WHERE upper(ticker) = upper(?)", [ident])
+    if r:
+        return r[0]["rut"]
+    # 3. Busca por alias em company_aliases
+    if _table_exists("company_aliases"):
+        r = _sql("SELECT ca.rut_holding as rut FROM company_aliases ca WHERE upper(ca.alias) = upper(?)", [ident])
+        if r:
+            return r[0]["rut"]
+    # 4. Busca por prefixo do ticker (ex: SQM -> SQM-B)
+    r = _sql("SELECT rut FROM companies_cl WHERE upper(ticker) LIKE upper(?)", [f"{ident}%"])
+    if r:
+        return r[0]["rut"]
+    # 5. Busca por substring do nome oficial
+    r = _sql("SELECT rut FROM companies_cl WHERE upper(nome_cmf) LIKE upper(?)", [f"%{ident}%"])
+    if r:
+        return r[0]["rut"]
+    return ident
 
 
 _TIPO_LABEL = {"E": "VENDA", "A": "COMPRA"}
@@ -290,6 +320,7 @@ def buscar_sancoes(rut: str = "") -> str:
     Sem rut, retorna as 30 sanções mais recentes.
     """
     if rut:
+        rut = _resolve_rut(rut)
         if _table_exists("company_aliases"):
             rows = _sql(
                 """
@@ -369,6 +400,7 @@ def buscar_transacoes(
       limit     — máximo de resultados (padrão: 50)
     Relações: D=Director, G=Gerente, AM=Accionista Mayoritario, C=Cónyuge, EDI=Entidad
     """
+    rut = _resolve_rut(rut)
     extra_filters = []
     params: list = [rut, desde, ate]
     if tipo:
@@ -423,6 +455,7 @@ def buscar_movimentacoes_acionarias(
     Use quando buscar_transacoes retornar poucos resultados — holdings grandes
     frequentemente reportam movimentações via Hecho Esencial.
     """
+    rut = _resolve_rut(rut)
     art20_rows = _sql(
         f"""
         SELECT fecha_transacao AS fecha, 'Art.20' AS fonte,
@@ -499,6 +532,7 @@ def buscar_financeiros(rut: str, periodo: str = "") -> str:
       periodo — filtro de período no formato 'YYYY-QN' (ex: '2024-Q4'); vazio = todos
     Campos: receita, ebitda, lucro_liq, total_ativo, divida_liq, caixa, capex (em milhares)
     """
+    rut = _resolve_rut(rut)
     params: list = [rut]
     periodo_filter = ""
     if periodo:
@@ -564,6 +598,7 @@ def buscar_serie_financeira(
       ate   — período final (ex: '2024-Q4'); opcional
       tipo  — 'consolidado' (padrão) ou 'individual'
     """
+    rut = _resolve_rut(rut)
     conta_norm = conta.strip().lower()
     period_filters = []
     params: list = [rut, tipo]
@@ -729,20 +764,6 @@ def query(sql: str, limit: int = 500) -> str:
         for r in rows
     ]
     return f"{header}\n{sep}\n" + "\n".join(data_lines) + f"\n\n({len(rows)} linhas)"
-
-
-def _resolve_rut(ident: str) -> str:
-    """Resolve ticker ou RUT para o RUT padrão da empresa."""
-    ident = ident.strip()
-    if not ident:
-        return ""
-    r = _sql("SELECT rut FROM companies_cl WHERE rut = ?", [ident])
-    if r:
-        return r[0]["rut"]
-    r = _sql("SELECT rut FROM companies_cl WHERE upper(ticker) = upper(?)", [ident])
-    if r:
-        return r[0]["rut"]
-    return ident
 
 
 @mcp.tool()
