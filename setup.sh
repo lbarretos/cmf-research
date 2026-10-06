@@ -51,6 +51,12 @@ else
     JQ_AVAILABLE=true
 fi
 
+if ! command -v tesseract &>/dev/null || ! command -v pdftoppm &>/dev/null; then
+    warn "tesseract ou pdftoppm (poppler) não encontrados. OCR de PDFs escaneados ficará desabilitado até instalação."
+    warn "  macOS:  brew install poppler tesseract tesseract-lang"
+    warn "  Ubuntu: sudo apt install poppler-utils tesseract-ocr tesseract-ocr-spa"
+fi
+
 # ── 2. Dependências Python ─────────────────────────────────────────────────────
 
 info "Instalando dependências Python..."
@@ -105,17 +111,15 @@ $PYTHON "$REPO/scripts/seed_companies.py" 2>/dev/null | tail -1
 # ── 7. launchd (macOS only) ───────────────────────────────────────────────────
 
 if [[ "$OSTYPE" == darwin* ]]; then
-    info "Instalando launchd jobs..."
-    $PYTHON "$REPO/scripts/setup_launchd.py"
+    info "Instalando agendamento semanal launchd..."
+    bash "$REPO/scripts/install_weekly_launchd.sh"
 else
     warn "launchd disponível apenas em macOS. Pule este passo em Linux/Windows."
 fi
 
-# ── 8. MCP config (Claude Code) ───────────────────────────────────────────────
+# ── 8. MCP config (Claude Code & Claude Desktop) ──────────────────────────────
 
-CLAUDE_JSON="$HOME/.claude.json"
 MCP_KEY="cmf-research"
-
 MCP_BLOCK=$(cat <<JSONEOF
 {
   "command": "$PYTHON",
@@ -128,20 +132,36 @@ JSONEOF
 )
 
 if $JQ_AVAILABLE; then
+    CLAUDE_JSON="$HOME/.claude.json"
     if [ -f "$CLAUDE_JSON" ]; then
-        info "Adicionando MCP ao ~/.claude.json (merge via jq)..."
+        info "Adicionando MCP ao ~/.claude.json (Claude Code)..."
         TMP=$(mktemp)
         jq --argjson new "$MCP_BLOCK" \
            --arg key "$MCP_KEY" \
            '.mcpServers[$key] = $new' \
            "$CLAUDE_JSON" > "$TMP" && mv "$TMP" "$CLAUDE_JSON"
-        info "MCP configurado: mcpServers[\"$MCP_KEY\"]"
+        info "MCP configurado: Claude Code mcpServers[\"$MCP_KEY\"]"
     else
         info "Criando ~/.claude.json com MCP config..."
         echo "{\"mcpServers\":{\"$MCP_KEY\":$MCP_BLOCK}}" | jq . > "$CLAUDE_JSON"
     fi
+
+    CLAUDE_DESKTOP_DIR="$HOME/Library/Application Support/Claude"
+    CLAUDE_DESKTOP_JSON="$CLAUDE_DESKTOP_DIR/claude_desktop_config.json"
+    if [ -d "$CLAUDE_DESKTOP_DIR" ]; then
+        info "Configurando MCP no Claude Desktop..."
+        if [ ! -f "$CLAUDE_DESKTOP_JSON" ]; then
+            echo "{\"mcpServers\":{}}" > "$CLAUDE_DESKTOP_JSON"
+        fi
+        TMP_D=$(mktemp)
+        jq --argjson new "$MCP_BLOCK" \
+           --arg key "$MCP_KEY" \
+           '.mcpServers[$key] = $new' \
+           "$CLAUDE_DESKTOP_JSON" > "$TMP_D" && mv "$TMP_D" "$CLAUDE_DESKTOP_JSON"
+        info "MCP configurado: Claude Desktop mcpServers[\"$MCP_KEY\"]"
+    fi
 else
-    warn "jq não disponível — adicione manualmente ao ~/.claude.json:"
+    warn "jq não disponível — adicione manualmente ao seu config de MCP:"
     cat <<MANUAL
 {
   "mcpServers": {
@@ -160,26 +180,22 @@ echo ""
 echo "  Banco:   $DB_PATH"
 echo "  Python:  $PYTHON"
 echo ""
-echo "Próximos passos (ingest inicial ~2-3h, rode em background):"
+echo "Próximos passos para ingestão da base de dados:"
 echo ""
-echo "  # Hechos Esenciales — 15 anos para todas as empresas"
+echo "  # 1. Atualização completa ordenada via orquestrador semanal:"
+echo "  bash scripts/update_weekly.sh"
+echo ""
+echo "  # 2. Ou execute scrapers específicos em background:"
 echo "  python scripts/ingest/ingest_hechos.py &"
-echo ""
-echo "  # Art. 20 Insider Trading"
 echo "  python scripts/ingest/ingest_art20.py &"
-echo ""
-echo "  # Sanções CMF"
 echo "  python scripts/ingest/ingest_sanciones.py &"
-echo ""
-echo "  # Actas de Juntas (mensal)"
 echo "  python scripts/ingest/ingest_actas.py &"
-echo ""
-echo "  # Dados financeiros"
 echo "  python scripts/ingest/ingest_financials.py &"
+echo "  python scripts/ingest/ingest_constitucion.py &"
+echo "  python scripts/ingest/ingest_directores.py &"
+echo "  python scripts/ingest/ingest_filiales.py &"
+echo "  python scripts/ingest/ingest_accionistas.py &"
+echo "  python scripts/analysis/detect_art12.py &"
 echo ""
-echo "Ou migre dados existentes do Neon (se tiver NEON_DATABASE_URL no .env):"
-echo ""
-echo "  python scripts/migrate_neon_to_sqlite.py"
-echo ""
-echo "Logs dos launchd jobs: $REPO/logs/"
+echo "Logs do launchd: $REPO/logs/"
 echo "────────────────────────────────────────────────────────────"
