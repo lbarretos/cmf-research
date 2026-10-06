@@ -29,7 +29,73 @@ Projeto irmão de [cvm-research](https://github.com/lbarretos/cvm-research) (Bra
 
 ---
 
-## 2. Ferramentas MCP (18 Ferramentas Universais)
+## 2. Guia de Inicialização e Replicação do Zero (Nova Máquina)
+
+O projeto é **100% autônomo, local e portátil**: não depende de containers Docker, contas em nuvem ou bancos pagos. Para configurar em outro computador e extrair a base completa:
+
+### Pré-requisitos
+* **Python 3.10+** instalado.
+* **Ferramentas CLI auxiliares:**
+  * **macOS:** `brew install jq poppler tesseract tesseract-lang`
+  * **Linux (Ubuntu/Debian):** `sudo apt install jq poppler-utils tesseract-ocr tesseract-ocr-spa`
+  *(Nota: poppler e tesseract são necessários apenas para OCR de documentos digitalizados em papel; sem eles, 95%+ dos documentos nativos digitais ainda são extraídos normalmente via pdfplumber/pypdf).*
+
+### Passo 1: Clonar e Rodar o Setup Automático (~2 minutos)
+```bash
+git clone https://github.com/lbarretos/cmf-research.git
+cd cmf-research
+./setup.sh
+```
+
+O script [`./setup.sh`](file:///Users/lucasbarreto/Documents/Coding/cmf-research/setup.sh) executa automaticamente:
+1. Instalação das dependências Python (`requirements.txt`).
+2. Criação do banco local `data/cmf_research.db` com aplicação das **21 migrations SQL**.
+3. Ativação do modo WAL (`PRAGMA journal_mode=WAL`) e foreign keys.
+4. População da watchlist das 91 empresas chilenas a partir do `watchlist_cl.csv`.
+5. Configuração automática do MCP Server no Claude Code (`~/.claude.json`) e Claude Desktop.
+6. Instalação do agendamento semanal unificado no `launchd` (se macOS).
+
+---
+
+### Passo 2: Extrair os Dados para o Banco Local
+
+Após o setup, a nova máquina pode extrair os dados de três formas:
+
+#### Opção A: Orquestrador Semanal Unificado (Recomendado)
+Executa a esteira sequencial das 9 seções regulatórias, com rate limiting respeitoso e lock atômico:
+```bash
+bash scripts/update_weekly.sh
+```
+
+#### Opção B: Carga Inicial de Relatórios Históricos Analíticos (2018–2026)
+Para baixar relatórios anuais integrais e análises da administração para o motor RAG:
+```bash
+# Relatórios anuais (Memorias) de todas as 91 empresas:
+python scripts/ingest/ingest_memorias.py --desde-ano 2018
+
+# Análises da administração (Análisis Razonado / MD&A):
+python scripts/ingest/ingest_analisis_razonado.py --desde-ano 2018
+```
+
+#### Opção C: Ingestores Pontuais em Segundo Plano
+```bash
+python scripts/ingest/ingest_hechos.py &         # Hechos Esenciales (15 anos)
+python scripts/ingest/ingest_art20.py &          # Art. 20 Insider Trading
+python scripts/ingest/ingest_sanciones.py &      # Sanções CMF
+python scripts/ingest/ingest_actas.py &          # Atas de assembleia
+python scripts/ingest/ingest_financials.py &     # Demonstrativos IFRS (DRE, Balanço, DFC)
+python scripts/ingest/ingest_constitucion.py &   # Dados notariais e escrituras
+python scripts/ingest/ingest_directores.py &     # Governança e conselho
+python scripts/ingest/ingest_filiales.py &       # Subsidiárias com EEFF
+python scripts/ingest/ingest_accionistas.py &    # 12 maiores acionistas (2018–2026)
+python scripts/analysis/detect_art12.py &        # Detecção de limiares do Art. 12
+```
+
+> **Idempotência Garantida:** Todos os scrapers usam identificadores determinísticos (MD5) e cláusulas de upsert (`INSERT OR IGNORE`). Se a execução for interrompida a qualquer momento (queda de rede, fechamento de terminal), basta rodar novamente: **nenhum registro é duplicado e o processo retoma de onde parou**.
+
+---
+
+## 3. Ferramentas MCP (18 Ferramentas Universais)
 
 O servidor MCP (`scripts/mcp/cmf_mcp.py`) disponibiliza 18 ferramentas com suporte a **resolução universal de identificadores** (aceita Ticker oficial como `FALABELLA`, `SQM`, `CENCOSUD`, RUT formatado `93.007.000-9` ou apelidos):
 
@@ -62,7 +128,7 @@ O servidor MCP (`scripts/mcp/cmf_mcp.py`) disponibiliza 18 ferramentas com supor
 
 ---
 
-## 3. Conexão MCP nos Clientes de IA
+## 4. Conexão MCP nos Clientes de IA
 
 ### Claude Code (`~/.claude.json`)
 ```json
@@ -106,7 +172,7 @@ Adicionado em `~/Library/Application Support/Claude/claude_desktop_config.json`:
 
 ---
 
-## 4. Engine RAG & Chunking
+## 5. Engine RAG & Chunking
 
 1. **Chunking Estruturado:**
    - Janelas deslizantes de **600 tokens** (aproximadamente 2.400 caracteres) com overlap de **100 tokens**.
@@ -125,7 +191,7 @@ python scripts/export/export_rag.py --format jsonl --output chunks_export.jsonl
 
 ---
 
-## 5. Sincronização e Automação Recorrente (macOS Launchd)
+## 6. Sincronização e Automação Recorrente (macOS Launchd)
 
 Para manter a base de dados sincronizada automaticamente sem intervenção manual, o projeto utiliza um orquestrador semanal com controle atômico de lock e verificação de vencimento:
 
@@ -160,7 +226,7 @@ O script `scripts/update_weekly.sh` roda de forma incremental e ordenada:
 
 ---
 
-## 6. Estrutura do Repositório
+## 7. Estrutura do Repositório
 
 ```
 data/
@@ -200,7 +266,7 @@ tests/                         # Suíte de testes (126 testes de estresse e vali
 
 ---
 
-## 7. Suíte de Testes
+## 8. Suíte de Testes
 
 Todos os testes podem ser executados via pytest:
 
