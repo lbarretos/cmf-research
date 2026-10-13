@@ -18,8 +18,14 @@ SQM_RUT = "93.007.000-9"
 
 @pytest.fixture(autouse=True)
 def ensure_sqm_data():
-    """Garante que dados representativos de SQM estejam no DB (mesmo se rodando em DB temporário)."""
+    """Garante que dados representativos de SQM estejam no DB (apenas se rodando em DB vazio de teste)."""
     conn = get_db()
+    # Se SQM já possui diretores no banco (banco real), não insere mocks para não poluir nem duplicar
+    has_dirs = conn.execute("SELECT 1 FROM cmf_directores_ejecutivos WHERE rut_empresa = ?", [SQM_RUT]).fetchone()
+    if has_dirs:
+        conn.close()
+        return
+
     # 1. Garante empresa
     conn.execute(
         "INSERT OR IGNORE INTO companies_cl (rut, ticker, nome_cmf, setor, status, country) VALUES (?,?,?,?,?,?)",
@@ -53,15 +59,15 @@ def ensure_sqm_data():
             row,
         )
 
-    # 4. Garante diretores e executivos
+    # 4. Garante diretores e executivos (com RUTs reais)
     gov_data = [
         (make_id(SQM_RUT, "DIRECTOR", "8.431.507-9", "Presidente", "27/05/2025"), SQM_RUT, "SQM-B", "DIRECTOR", "8.431.507-9", "GINA OCQUETEAU TACCHINI", "Presidente", None, 0, "27/05/2025"),
-        (make_id(SQM_RUT, "DIRECTOR", "7.111.222-3", "Vicepresidente", "27/05/2025"), SQM_RUT, "SQM-B", "DIRECTOR", "7.111.222-3", "GONZALO GUERRERO YAMAMOTO", "Vicepresidente", None, 0, "27/05/2025"),
-        (make_id(SQM_RUT, "DIRECTOR", "6.555.478-K", "Director", "25/04/2024"), SQM_RUT, "SQM-B", "DIRECTOR", "6.555.478-K", "HERNAN ALBERTO BÜCHI BUC", "Director", None, 0, "25/04/2024"),
-        (make_id(SQM_RUT, "DIRECTOR", "9.888.777-6", "Director", "27/05/2025"), SQM_RUT, "SQM-B", "DIRECTOR", "9.888.777-6", "PATRICIO ALBERTO CONTESSE FICA", "Director", None, 0, "27/05/2025"),
-        (make_id(SQM_RUT, "EJECUTIVO", "5.444.333-2", "Gerente General", "08/01/2019"), SQM_RUT, "SQM-B", "EJECUTIVO", "5.444.333-2", "RICARDO RAMOS RODRIGUEZ", "Gerente General", "Gerente General", 1, "08/01/2019"),
-        (make_id(SQM_RUT, "EJECUTIVO", "8.222.111-0", "Ejecutivo Principal", "30/10/2018"), SQM_RUT, "SQM-B", "EJECUTIVO", "8.222.111-0", "GERARDO ILLANES GONZALEZ", "Ejecutivo Principal", "VICEPRESIDENTE FINANZAS CORP", 1, "30/10/2018"),
-        (make_id(SQM_RUT, "EJECUTIVO", "7.333.444-5", "Ejecutivo Principal", "01/09/2016"), SQM_RUT, "SQM-B", "EJECUTIVO", "7.333.444-5", "GONZALO AGUIRRE TORO", "Ejecutivo Principal", "VICEPRESIDENTE LEGAL", 1, "01/09/2016"),
+        (make_id(SQM_RUT, "DIRECTOR", "10.581.580-8", "Vicepresidente", "27/05/2025"), SQM_RUT, "SQM-B", "DIRECTOR", "10.581.580-8", "GONZALO GUERRERO YAMAMOTO", "Vicepresidente", None, 0, "27/05/2025"),
+        (make_id(SQM_RUT, "DIRECTOR", "5.718.666-6", "Director", "25/04/2024"), SQM_RUT, "SQM-B", "DIRECTOR", "5.718.666-6", "HERNAN ALBERTO BÜCHI BUC", "Director", None, 0, "25/04/2024"),
+        (make_id(SQM_RUT, "DIRECTOR", "15.315.085-0", "Director", "27/05/2025"), SQM_RUT, "SQM-B", "DIRECTOR", "15.315.085-0", "PATRICIO ALBERTO CONTESSE FICA", "Director", None, 0, "27/05/2025"),
+        (make_id(SQM_RUT, "EJECUTIVO", "8.037.690-1", "Gerente General", "08/01/2019"), SQM_RUT, "SQM-B", "EJECUTIVO", "8.037.690-1", "RICARDO RAMOS RODRIGUEZ", "Gerente General", "Gerente General", 1, "08/01/2019"),
+        (make_id(SQM_RUT, "EJECUTIVO", "13.904.120-8", "Ejecutivo Principal", "30/10/2018"), SQM_RUT, "SQM-B", "EJECUTIVO", "13.904.120-8", "GERARDO ILLANES GONZALEZ", "Ejecutivo Principal", "VICEPRESIDENTE FINANZAS CORP", 1, "30/10/2018"),
+        (make_id(SQM_RUT, "EJECUTIVO", "13.441.419-7", "Ejecutivo Principal", "01/09/2016"), SQM_RUT, "SQM-B", "EJECUTIVO", "13.441.419-7", "GONZALO AGUIRRE TORO", "Ejecutivo Principal", "VICEPRESIDENTE LEGAL", 1, "01/09/2016"),
     ]
     for row in gov_data:
         conn.execute(

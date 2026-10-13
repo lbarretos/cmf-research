@@ -83,7 +83,6 @@ python scripts/ingest/ingest_hechos.py &         # Hechos Esenciales (15 anos)
 python scripts/ingest/ingest_art20.py &          # Art. 20 Insider Trading
 python scripts/ingest/ingest_sanciones.py &      # Sanções CMF
 python scripts/ingest/ingest_actas.py &          # Atas de assembleia
-python scripts/ingest/ingest_financials.py &     # Demonstrativos IFRS (DRE, Balanço, DFC)
 python scripts/ingest/ingest_constitucion.py &   # Dados notariais e escrituras
 python scripts/ingest/ingest_directores.py &     # Governança e conselho
 python scripts/ingest/ingest_filiales.py &       # Subsidiárias com EEFF
@@ -91,7 +90,29 @@ python scripts/ingest/ingest_accionistas.py &    # 12 maiores acionistas (2018�
 python scripts/analysis/detect_art12.py &        # Detecção de limiares do Art. 12
 ```
 
-> **Idempotência Garantida:** Todos os scrapers usam identificadores determinísticos (MD5) e cláusulas de upsert (`INSERT OR IGNORE`). Se a execução for interrompida a qualquer momento (queda de rede, fechamento de terminal), basta rodar novamente: **nenhum registro é duplicado e o processo retoma de onde parou**.
+#### Opção D: Backfill de Demonstrativos Financeiros IFRS (XBRL-first)
+O pipeline financeiro adota arquitetura **XBRL-first**: baixa os arquivos `.xbrl` oficiais diretamente da CMF, processa as tags IFRS internacionais e extrai a linha de D&A da reconciliação do método indireto (IAS 7.20), garantindo que `EBITDA = EBIT + D&A` seja calculado com precisão tanto para companhias de método direto quanto indireto.
+
+Para rodar o histórico completo (10 anos / ~40 trimestres para as 91 empresas):
+```bash
+# 10 anos completos (apenas consolidado — recomendado para valuation):
+caffeinate -i python scripts/ingest/ingest_financials.py --apenas-consolidado
+
+# Em background com nohup (tempo estimado: ~4h30):
+nohup python -u scripts/ingest/ingest_financials.py --apenas-consolidado > ingest_financials.log 2>&1 &
+
+# Ou filtrar por ano específico / empresa:
+python scripts/ingest/ingest_financials.py --ano 2024 --apenas-consolidado
+python scripts/ingest/ingest_financials.py --rut 93.007.000-9
+```
+
+#### Opção E: Indexação RAG de Atas de Assembleias (Actas)
+Para indexar os PDFs de atas já extraídos na tabela de chunks para busca semântica:
+```bash
+python scripts/ingest/chunk_extracted_actas.py
+```
+
+> **Idempotência Garantida:** Todos os scrapers usam identificadores determinísticos (MD5) e cláusulas de upsert (`INSERT OR IGNORE` / `ON CONFLICT DO UPDATE`). Se a execução for interrompida a qualquer momento (queda de rede, fechamento de terminal), basta rodar novamente: **nenhum registro é duplicado e o processo retoma de onde parou**.
 
 ---
 

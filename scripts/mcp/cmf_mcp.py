@@ -220,11 +220,17 @@ def _fmt_number(v, width: int = 12) -> str:
 @mcp.tool()
 def buscar_texto(termo: str, rut: str = "", limit: int = 10) -> str:
     """
-    Busca um termo no texto extraído dos documentos.
-    Usa FTS5 (rápido) se disponível, caso contrário usa LIKE (O(n)).
+    Busca rápida em comunicados e Hechos Esenciales brutos (tabela cmf_docs).
+    ATENÇÃO LLM: Esta ferramenta é voltada para localizar fatos relevantes pontuais.
+    Para relatórios aprofundados (Análisis Razonado / MD&A, Memoria Anual, Atas de Juntas) com
+    citação de página e controle de tokens, PREFIRA 'buscar_trecho_analitico'.
+
+    Dica para LLMs: Converta consultas em português ou inglês para a terminologia técnica
+    em espanhol chileno (ex: 'fato relevante dividendo' -> 'dividendo', 'reparto utilidades').
+
     Parâmetros:
-      termo — palavra ou frase (ex: 'dividendo' ou '"junta ordinaria"')
-      rut   — RUT da empresa (ex: 89.862.200-2); se omitido busca em todas as empresas
+      termo — palavra ou frase em espanhol (ex: 'dividendo' ou '"junta ordinaria"')
+      rut   — RUT ou Ticker da empresa (ex: 'SQM-B' ou 89.862.200-2); se omitido busca em todas
       limit — máximo de resultados (padrão: 10)
     """
     lim = int(limit)
@@ -1015,14 +1021,24 @@ def buscar_trecho_analitico(
     max_tokens_budget: int = 2000,
 ) -> str:
     """
-    Busca trechos qualificados (chunks) de relatórios e documentos da CMF (Análisis Razonado, Memoria Anual, Atas).
+    FERRAMENTA RAG PADRÃO: Busca trechos analíticos qualificados (chunks) de relatórios e
+    documentos corporativos da CMF (Análisis Razonado / MD&A, Memoria Anual, Atas de Juntas).
     Utiliza indexação FTS5 BM25 com metadados detalhados de citação (páginas de origem, empresa, período e seção).
     Garante respeito estrito ao orçamento de tokens (Context Budget) para LLMs.
 
+    ORIENTAÇÃO CRUCIAL PARA LLMs:
+    1. O índice textual foi construído em ESPANHOL. SEMPRE formule ou traduza a 'query' para
+       termos técnicos em espanhol chileno (ex: 'investimento em fábricas' -> 'propiedades planta y equipo',
+       'contrato de arrendamento' -> 'contrato de arrendamiento', 'acordo de acionistas' -> 'pacto de accionistas',
+       'venda de lítio' -> 'ventas de litio').
+    2. 'rut' aceita tanto RUT (ex: '93.007.000-9') quanto Ticker ('SQM', 'FALABELLA', 'CCU') ou nome parcial.
+    3. Para citações em respostas ao usuário, SEMPRE utilize o formato fornecido no cabeçalho
+       do trecho: [TICKER] [tipo_doc] (período) — Pág. X-Y | Seção: Z.
+
     Parâmetros:
-      query             — Termo ou frase de pesquisa (ex: 'vendas de litio', 'capex', 'dividendos')
-      rut               — RUT ou Ticker opcional para filtrar por empresa
-      tipo_doc          — Filtro por tipo: 'analisis_razonado', 'memoria_anual', 'acta_junta' (ou vazio)
+      query             — Termo ou frase de pesquisa em ESPANHOL (ex: 'ventas litio Salar', 'capex', 'dividendos')
+      rut               — RUT, Ticker ou Nome da empresa para filtrar (ex: 'SQM', 'FALABELLA')
+      tipo_doc          — Filtro por tipo: 'analisis_razonado', 'memoria_anual', 'acta_junta' (ou vazio para todos)
       periodo           — Período opcional (ex: '2024-Q4', '2024')
       limit             — Máximo de trechos a retornar (padrão: 5, máx: 15)
       max_tokens_budget — Orçamento máximo de tokens no contexto retornado (padrão: 2000)
