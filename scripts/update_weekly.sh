@@ -33,7 +33,13 @@ if [ -f "$PROJECT_DIR/.env" ]; then
 fi
 DB="${SQLITE_PATH:-$PROJECT_DIR/data/cmf_research.db}"
 
-PYTHON="${PYTHON:-$(command -v python3 || echo "/Library/Frameworks/Python.framework/Versions/3.14/bin/python3")}"
+if [ -z "${PYTHON:-}" ]; then
+  if [ -x "$PROJECT_DIR/.venv/bin/python3" ]; then
+    PYTHON="$PROJECT_DIR/.venv/bin/python3"
+  else
+    PYTHON="$(command -v python3 || echo "/Library/Frameworks/Python.framework/Versions/3.14/bin/python3")"
+  fi
+fi
 LOG_DIR="${UPDATE_LOG_DIR:-$PROJECT_DIR/logs}"
 LOCK_DIR="$LOG_DIR/.update_weekly.lock"
 STAMP_FILE="$LOG_DIR/.ultimo_sucesso"
