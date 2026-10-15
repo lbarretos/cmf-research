@@ -1,12 +1,12 @@
 {
   "mcpServers": {
     "cmf-research": {
-      "command": "/Library/Frameworks/Python.framework/Versions/3.14/bin/python3",
+      "command": "/Users/lucasbarreto/Documents/cmf-research/.venv/bin/python3",
       "args": [
-        "/Users/lucasbarreto/Documents/Coding/cmf-research/scripts/mcp/cmf_mcp.py"
+        "/Users/lucasbarreto/Documents/cmf-research/scripts/mcp/cmf_mcp.py"
       ],
       "env": {
-        "SQLITE_PATH": "/Users/lucasbarreto/Documents/Coding/cmf-research/data/cmf_research.db"
+        "SQLITE_PATH": "/Users/lucasbarreto/Documents/cmf-research/data/cmf_research.db"
       }
     }
   }

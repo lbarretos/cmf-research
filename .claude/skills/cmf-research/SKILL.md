@@ -7,10 +7,10 @@ description: Pesquisa em documentos, eventos regulatórios, governança e demons
 
 Base de dados local e engine RAG cobrindo **as 9 seções regulatórias essenciais da CMF (Comisión para el Mercado Financiero do Chile)** para as 91 empresas da Bolsa de Santiago.
 
-- **Projeto:** `/Users/lucasbarreto/Documents/Coding/cmf-research`
+- **Projeto:** `/Users/lucasbarreto/Documents/cmf-research`
 - **Banco de Dados:** SQLite local em WAL mode: `data/cmf_research.db`
 - **Servidor MCP:** `cmf-research` (stdio) expondo 18 ferramentas nativas.
-- **Acervo Indexado:** Mais de **103.000 chunks documentais** com ranking BM25/FTS5 e citação de páginas de relatórios de 2018 até o presente.
+- **Acervo Indexado:** Mais de **137.000 chunks documentais** com ranking BM25/FTS5 e citação de páginas de relatórios de 2018 até o presente.
 
 ---
 
@@ -51,7 +51,7 @@ Consulte a base **prioritariamente através das ferramentas dedicadas** antes de
 
 ### D. RAG Documental com Citação Exata de Página
 12. **`buscar_trecho_analitico(termo, tipo_doc, rut, periodo, limit=5, max_tokens_budget=3000)`**:
-    - **A ferramenta RAG central.** Faz busca híbrida BM25 na tabela virtual FTS5 sobre os mais de 103.000 chunks de relatórios.
+    - **A ferramenta RAG central.** Faz busca híbrida BM25 na tabela virtual FTS5 sobre os mais de 137.000 chunks de relatórios.
     - Filtra por `tipo_doc` (`'memoria'` para Relatório Anual NCG 461, `'analisis_razonado'` para MD&A trimestral, `'acta_junta'` para assembleias).
     - Devolve o **ID do chunk**, **Ticker**, **Ano/Trimestre**, **Páginas de origem (ex: Págs. 109–110)** e o **Texto exato**, respeitando o teto de tokens do prompt.
 13. **`buscar_documentos(rut, desde, ate, tipo, categoria, limit)`**: Catálogo de Hechos Esenciales e Atas de Juntas arquivados.

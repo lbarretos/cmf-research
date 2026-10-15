@@ -39,7 +39,7 @@ for t in tables:
 "
 ```
 
-Expected: at least `companies_cl` with 88+ rows, and all 7 tables present.
+Expected: `companies_cl` with 91 rows, and all 21 tables present.
 
 ## Step 4 — Configure MCP for Claude Code
 
@@ -80,8 +80,8 @@ Expected: no Python import errors or tracebacks.
 ## Step 6 — Enable launchd auto-sync (macOS only)
 
 ```bash
-python scripts/setup_launchd.py
-python scripts/setup_launchd.py --status
+bash scripts/install_weekly_launchd.sh
+bash scripts/install_weekly_launchd.sh --status
 ```
 
 ## Step 7 — Report setup status and next steps

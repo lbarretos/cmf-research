@@ -2,7 +2,7 @@
 
 Pipeline local de dados e motor de inteligência analítica sobre empresas abertas chilenas listadas na Bolsa de Santiago e reguladas pela **Comisión para el Mercado Financiero (CMF Chile)**. 
 
-Cobre **9 seções regulatórias completas da CMF**, dados cadastrais/notariais, governança corporativa, histórico acionário detalhado por séries, transações societárias (Art. 12 e Art. 20), demonstrações contábeis IFRS padronizadas e uma **Engine RAG de alta fidelidade** com mais de 100 mil chunks de relatórios anuais e análises razoáveis indexados em BM25/FTS5 com citação de página.
+Cobre **9 seções regulatórias completas da CMF**, dados cadastrais/notariais, governança corporativa, histórico acionário detalhado por séries, transações societárias (Art. 12 e Art. 20), demonstrações contábeis IFRS padronizadas e uma **Engine RAG de alta fidelidade** com mais de 137 mil chunks de relatórios anuais e análises razoáveis indexados em BM25/FTS5 com citação de página.
 
 Projeto irmão de [cvm-research](https://github.com/lbarretos/cvm-research) (Brasil/CVM).
 
@@ -47,7 +47,7 @@ cd cmf-research
 ./setup.sh
 ```
 
-O script [`./setup.sh`](file:///Users/lucasbarreto/Documents/Coding/cmf-research/setup.sh) executa automaticamente:
+O script [`./setup.sh`](file:///Users/lucasbarreto/Documents/cmf-research/setup.sh) executa automaticamente:
 1. Instalação das dependências Python (`requirements.txt`).
 2. Criação do banco local `data/cmf_research.db` com aplicação das **21 migrations SQL**.
 3. Ativação do modo WAL (`PRAGMA journal_mode=WAL`) e foreign keys.
@@ -112,6 +112,19 @@ Para indexar os PDFs de atas já extraídos na tabela de chunks para busca semâ
 python scripts/ingest/chunk_extracted_actas.py
 ```
 
+#### Opção F: Orquestrador de Carga Pesada Histórica (XBRL 10 Anos + RAG + Docs)
+Para executar a esteira pesada completa (XBRL 10 anos consolidado, Memorias 2018–2025, Análisis Razonado, extração de texto e checkpoint WAL) com proteção contra sleep (`caffeinate`) e lock atômico:
+```bash
+# Iniciar em background:
+bash scripts/run_heavy_extraction.sh &
+
+# Monitorar estado e contagens em tempo real:
+bash scripts/run_heavy_extraction.sh --status
+
+# Interromper se necessário:
+bash scripts/run_heavy_extraction.sh --stop
+```
+
 > **Idempotência Garantida:** Todos os scrapers usam identificadores determinísticos (MD5) e cláusulas de upsert (`INSERT OR IGNORE` / `ON CONFLICT DO UPDATE`). Se a execução for interrompida a qualquer momento (queda de rede, fechamento de terminal), basta rodar novamente: **nenhum registro é duplicado e o processo retoma de onde parou**.
 
 ---
@@ -157,12 +170,12 @@ O servidor MCP (`scripts/mcp/cmf_mcp.py`) disponibiliza 18 ferramentas com supor
   "mcpServers": {
     "cmf-research": {
       "type": "stdio",
-      "command": "/Library/Frameworks/Python.framework/Versions/3.14/bin/python3",
+      "command": "/Users/lucasbarreto/Documents/cmf-research/.venv/bin/python3",
       "args": [
-        "/Users/lucasbarreto/Documents/Coding/cmf-research/scripts/mcp/cmf_mcp.py"
+        "/Users/lucasbarreto/Documents/cmf-research/scripts/mcp/cmf_mcp.py"
       ],
       "env": {
-        "SQLITE_PATH": "/Users/lucasbarreto/Documents/Coding/cmf-research/data/cmf_research.db"
+        "SQLITE_PATH": "/Users/lucasbarreto/Documents/cmf-research/data/cmf_research.db"
       }
     }
   }
@@ -175,12 +188,12 @@ Adicionado em `~/Library/Application Support/Claude/claude_desktop_config.json`:
 {
   "mcpServers": {
     "cmf-research": {
-      "command": "/Library/Frameworks/Python.framework/Versions/3.14/bin/python3",
+      "command": "/Users/lucasbarreto/Documents/cmf-research/.venv/bin/python3",
       "args": [
-        "/Users/lucasbarreto/Documents/Coding/cmf-research/scripts/mcp/cmf_mcp.py"
+        "/Users/lucasbarreto/Documents/cmf-research/scripts/mcp/cmf_mcp.py"
       ],
       "env": {
-        "SQLITE_PATH": "/Users/lucasbarreto/Documents/Coding/cmf-research/data/cmf_research.db"
+        "SQLITE_PATH": "/Users/lucasbarreto/Documents/cmf-research/data/cmf_research.db"
       }
     }
   }

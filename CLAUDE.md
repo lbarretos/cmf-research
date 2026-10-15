@@ -37,12 +37,9 @@ python scripts/ingest/ingest_actas.py          # Actas de Juntas
 python scripts/ingest/ingest_financials.py     # Dados financeiros IFRS
 ```
 
-Após o setup, os ingests rodam automaticamente via **launchd** (macOS):
-- seg–sex 09:00: hechos
-- seg–sex 09:05: art20
-- seg 09:10: sanciones
-- dia 1 do mês 09:15: actas
-- trimestral 10:00: financials
+Após o setup, a sincronização roda automaticamente via **launchd** (macOS) com orquestrador unificado:
+- Job: `com.cmf-research.weekly-update` (toda segunda-feira às 09:00 e a cada 4 h com `--se-vencido`)
+- Roda ordenadamente as 9 seções regulatórias, detecção do Art. 12, extração e checkpoint WAL
 
 ## Comandos comuns
 
@@ -50,12 +47,32 @@ Após o setup, os ingests rodam automaticamente via **launchd** (macOS):
 # Verificar acessibilidade do portal CMF antes de rodar ingests
 python scripts/preflight/check_cmf_portal.py
 
-# Rodar ingest manualmente
+# Orquestrador semanal unificado (todas as 9 seções + Art. 12 + extração)
+bash scripts/update_weekly.sh
+bash scripts/update_weekly.sh --verificar   # apenas verifica se está em dia
+
+# Carga pesada histórica (10 anos XBRL consolidado + Memorias + MD&A + Docs + RAG)
+bash scripts/run_heavy_extraction.sh &         # roda em background com caffeinate
+bash scripts/run_heavy_extraction.sh --status  # monitora progresso e contagens
+bash scripts/run_heavy_extraction.sh --stop    # encerra execução
+
+# Gerenciar agendamento semanal launchd (macOS)
+bash scripts/install_weekly_launchd.sh              # instala/atualiza
+bash scripts/install_weekly_launchd.sh --status     # estado atual e último log
+bash scripts/install_weekly_launchd.sh --run-now    # dispara execução imediata
+bash scripts/install_weekly_launchd.sh --uninstall  # remove
+
+# Rodar ingests específicos manualmente
 python scripts/ingest/ingest_hechos.py
 python scripts/ingest/ingest_sanciones.py
 python scripts/ingest/ingest_actas.py
 python scripts/ingest/ingest_art20.py
-python scripts/ingest/ingest_financials.py
+python scripts/ingest/ingest_financials.py --ano 2024 --apenas-consolidado
+python scripts/ingest/ingest_constitucion.py
+python scripts/ingest/ingest_directores.py
+python scripts/ingest/ingest_filiales.py
+python scripts/ingest/ingest_accionistas.py
+python scripts/analysis/detect_art12.py
 
 # Extrair texto de PDFs pendentes para uma empresa
 python scripts/ingest/extract_docs.py --rut 89.862.200-2
@@ -79,11 +96,6 @@ python scripts/classify_hechos.py --dry-run   # prévia da distribuição sem sa
 # Migrar Neon → SQLite (preserva texto_extraido)
 python scripts/migrate_neon_to_sqlite.py --dry-run  # prévia
 python scripts/migrate_neon_to_sqlite.py            # executa
-
-# Gerenciar launchd jobs
-python scripts/setup_launchd.py             # instala
-python scripts/setup_launchd.py --status    # estado atual
-python scripts/setup_launchd.py --uninstall # remove
 ```
 
 ## MCP Server (consulta conversacional via Claude Code)
@@ -98,10 +110,10 @@ Para configurar manualmente, adicione ao `~/.claude.json`:
 {
   "mcpServers": {
     "cmf-research": {
-      "command": "/Library/Frameworks/Python.framework/Versions/3.14/bin/python3",
-      "args": ["/Users/lucasbarreto/Documents/Coding/cmf-research/scripts/mcp/cmf_mcp.py"],
+      "command": "/Users/lucasbarreto/Documents/cmf-research/.venv/bin/python3",
+      "args": ["/Users/lucasbarreto/Documents/cmf-research/scripts/mcp/cmf_mcp.py"],
       "env": {
-        "SQLITE_PATH": "/Users/lucasbarreto/Documents/Coding/cmf-research/data/cmf_research.db"
+        "SQLITE_PATH": "/Users/lucasbarreto/Documents/cmf-research/data/cmf_research.db"
       }
     }
   }
@@ -164,7 +176,7 @@ CMF Portal (Chile)
   ├── 5. Acionistas (12 maiores / trim)→ ingest_accionistas.py ───┤
   ├── 6. Filiais e EEFF ───────────────→ ingest_filiales.py ──────┤ data/cmf_research.db
   ├── 7. Diretores e Executivos ───────→ ingest_directores.py ────┤ (SQLite WAL mode)
-  ├── 8. Memorias Anuais ──────────────→ ingest_memorias.py ──────┤ 103k+ chunks FTS5
+  ├── 8. Memorias Anuais ──────────────→ ingest_memorias.py ──────┤ 137k+ chunks FTS5
   ├── 9. Actas de Juntas ──────────────→ ingest_actas.py ─────────┤
   ├── Art. 20 Insider Trading ─────────→ ingest_art20.py ─────────┤
   ├── Sanciones CMF ───────────────────→ ingest_sanciones.py ─────┤
@@ -186,10 +198,11 @@ Automação local unificada (macOS launchd):
 **Decisões de design importantes:**
 - **IDs determinísticos:** `MD5(rut || fecha || tipo || desc[:200])[:16]` — re-runs são idempotentes.
 - **Ingest incremental:** `cmf_ingest_state` tem `ultima_data` (hechos) e `ultima_data_art20` por empresa; primeira execução busca 15 anos, execuções seguintes buscam a partir dessa data com overlap de 10 dias.
-- **SQLite WAL mode:** `PRAGMA journal_mode=WAL` + `busy_timeout=30000` em cada conexão. Jobs launchd escalonados (09:00, 09:05, 09:10…) para evitar writers simultâneos.
+- **SQLite WAL mode:** `PRAGMA journal_mode=WAL` + `busy_timeout=30000` em cada conexão. Orquestrador semanal unificado com lock atômico por PID e execução sequencial dos scrapers para eliminar concorrência entre escritores.
 - **Match de sanções:** A tabela HTML não tem RUT; o match com a watchlist é feito por substring do nome da empresa após remover sufixos corporativos (S.A., LTDA, etc.).
 - **Art. 20 — dados já estruturados:** diferente de `cmf_docs` (que tem link para PDF), `cmf_art20` armazena todos os campos diretamente da tabela HTML — sem etapa adicional de extração. O campo `observaciones` pode ser truncado pelo próprio portal CMF (~251 chars).
-- **Dados financeiros (cmf_financials):** POST para pestania=3, retorna IFRS consolidado. Extrai receita, lucro líquido, total ativos, caixa, dívida líquida.
+- **Dados financeiros (cmf_financials):** Arquitetura XBRL-first com cálculo de EBITDA ajustado via D&A (IAS 7.20). Extrai receita, EBITDA, lucro líquido, total ativos, caixa, dívida líquida e capex.
+- **Tokens temporários da CMF (`s567`):** Os links gerados pelo SGD da CMF expiram com o tempo. Ingestores como `ingest_memorias.py` e `extract_sanciones_monto.py` buscam links frescos em tempo real antes do download.
 
 ---
 
@@ -353,9 +366,7 @@ GET https://www.cmfchile.cl/institucional/mercados/entidad.php
 - `pestania=79 + tipo_junta=E` → Acta Junta Extraordinaria
 
 Retorna link com texto "Acta Junta Ordinaria DD/MM/YYYY (la última celebrada)".
-**Cobertura verificada (mai/2026):** 88/88 empresas têm Acta Ordinaria.
-78/88 têm Acta Extraordinaria; as 10 sem cobertura (nunca realizaram ou usam canal diferente):
-ANDINA, ENAEX, CAP, FORUS, BESALCO, SONDA, ELECMETAL, INVERCAP, SOCOVESA, FEPASA.
+**Cobertura verificada:** 91/91 empresas têm atas registradas na base.
 
 ### Transacciones Art.20 — insider trading
 
@@ -366,7 +377,7 @@ GET https://www.cmfchile.cl/institucional/inc/tra/art_20.php
 Retorna tabela HTML com 22 colunas. Primeiras 3 linhas: nome da empresa, RUT, cabeçalhos.
 Dados a partir da linha 4. RUT e DV do sujeto vêm em colunas separadas — juntar como `RUT-DV`.
 Tipo Transação: `E`=Enajenación (venda), `A`=Adquisición (compra); outros códigos existem.
-Script: `scripts/ingest/ingest_art20.py` | Automação: launchd `com.cmf-research.ingest-art20` (seg–sex 09:05)
+Script: `scripts/ingest/ingest_art20.py` | Automação: launchd unificado `com.cmf-research.weekly-update`
 
 ### Sanções (HTML estático)
 

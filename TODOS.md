@@ -66,14 +66,16 @@
 
 ## Operação & Produção
 - [x] **Orquestrador Semanal Unificado:** `scripts/update_weekly.sh` com lock atômico, verificação de rede, rotação de logs e checkpoint WAL
+- [x] **Orquestrador de Carga Pesada Histórica:** `scripts/run_heavy_extraction.sh` com suporte a `--status`, `--stop` e execução completa de 10 anos XBRL + RAG
 - [x] **Agendamento macOS Launchd:** `scripts/install_weekly_launchd.sh` (com.cmf-research.weekly-update, substitui plists legados)
 - [x] **Conexões MCP Multi-Cliente:** Claude Code, Claude Desktop, Antigravity IDE e Cursor configurados
 - [x] **Skill CMF Research:** `SKILL.md` replicada e sincronizada globalmente no Claude
 - [x] **Atualização da Documentação:** `README.md` e `CLAUDE.md` atualizados para 18 ferramentas e 9 seções
+- [x] **Carga Histórica de Análisis Razonado e Memorias (2018–2025):** 91 empresas processadas (106k chunks de Memorias, 29,5k chunks de MD&A em 54 empresas ativas na CMF)
 
 ---
 
 ## Backlog / Tarefas Futuras
-- [ ] **Carga Residual de Análisis Razonado:** 12 empresas concluídas de 2018 a 2025; executar restante da watchlist quando demandado (`python scripts/ingest/ingest_analisis_razonado.py --desde-ano 2018 --ate-ano 2025`).
-- [ ] **OCR de PDFs Escaneados com Falha:** Processar os 47 PDFs antigos com OCR via `pytesseract`.
+- [ ] **Tokens Temporários `s567` (CMF SGD):** Atualizar `scripts/ingest/extract_docs.py` para consultar links frescos on-the-fly antes do download, recuperando os Hechos Esenciales históricos cujos links temporários expiraram (HTTP 403).
+- [ ] **OCR de PDFs Escaneados com Falha:** Processar documentos antigos escaneados via `scripts/ingest/recover_failed_ocr.py` (requer `brew install poppler` no macOS para habilitar `pdftoppm`).
 
