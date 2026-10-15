@@ -13,13 +13,30 @@ from typing import Dict, List, Optional, Tuple
 
 import pypdf
 
-# OCR — opcional
+import os
+from pathlib import Path
+
+# Configura diretório tessdata local para o modelo de língua espanhola (spa)
+REPO_DIR = Path(__file__).parents[2].resolve()
+TESSDATA_DIR = REPO_DIR / "data" / "tessdata"
+if TESSDATA_DIR.exists() and (TESSDATA_DIR / "spa.traineddata").exists():
+    os.environ.setdefault("TESSDATA_PREFIX", str(TESSDATA_DIR.resolve()))
+
+# OCR — opcional (suporta pdf2image com poppler e pypdfium2 autônomo)
 try:
     from pdf2image import convert_from_bytes
+except ImportError:
+    convert_from_bytes = None
+
+try:
+    import pypdfium2 as pdfium
+except ImportError:
+    pdfium = None
+
+try:
     import pytesseract
     _OCR_AVAILABLE = True
 except ImportError:
-    convert_from_bytes = None
     pytesseract = None
     _OCR_AVAILABLE = False
 
@@ -62,12 +79,29 @@ def extract_pdf_pages_streaming(
     # Fallback OCR para PDFs escaneados
     if ocr_fallback and _OCR_AVAILABLE:
         try:
-            images = convert_from_bytes(pdf_bytes, dpi=150, first_page=1, last_page=min(max_pages, 30))
-            pages = []
-            for idx, img in enumerate(images, 1):
-                t = pytesseract.image_to_string(img, lang="spa") or ""
-                pages.append((idx, t.strip()))
-            return pages, "ocr"
+            images = None
+            if convert_from_bytes is not None:
+                try:
+                    images = convert_from_bytes(pdf_bytes, dpi=150, first_page=1, last_page=min(max_pages, 30))
+                except Exception:
+                    images = None
+            if not images and pdfium is not None:
+                try:
+                    doc = pdfium.PdfDocument(bytes(pdf_bytes))
+                    num = min(len(doc), max_pages, 30)
+                    images = [doc[i].render(scale=2).to_pil() for i in range(num)]
+                except Exception:
+                    images = None
+
+            if images:
+                pages = []
+                for idx, img in enumerate(images, 1):
+                    try:
+                        t = pytesseract.image_to_string(img, lang="spa") or ""
+                    except Exception:
+                        t = pytesseract.image_to_string(img, lang="eng") or ""
+                    pages.append((idx, t.strip()))
+                return pages, "ocr"
         except Exception:
             pass
 

@@ -76,6 +76,7 @@
 ---
 
 ## Backlog / Tarefas Futuras
-- [ ] **Tokens Temporários `s567` (CMF SGD):** Atualizar `scripts/ingest/extract_docs.py` para consultar links frescos on-the-fly antes do download, recuperando os Hechos Esenciales históricos cujos links temporários expiraram (HTTP 403).
-- [ ] **OCR de PDFs Escaneados com Falha:** Processar documentos antigos escaneados via `scripts/ingest/recover_failed_ocr.py` (requer `brew install poppler` no macOS para habilitar `pdftoppm`).
+- [x] **Tokens Temporários `s567` (CMF SGD):** Atualizar `scripts/ingest/extract_docs.py` para consultar links frescos on-the-fly antes do download, recuperando os Hechos Esenciales históricos cujos links temporários expiraram (HTTP 403).
+- [x] **OCR de PDFs Escaneados com Falha:** Processar documentos antigos escaneados via `scripts/ingest/recover_failed_ocr.py` (habilitado OCR via `pypdfium2` e `pytesseract` com modelo em espanhol `spa.traineddata`, recuperando documentos digitalizados).
+
 

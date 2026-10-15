@@ -79,6 +79,8 @@ python scripts/ingest/extract_docs.py --rut 89.862.200-2
 python scripts/ingest/extract_docs.py --rut 89.862.200-2 --desde 2026-01-01 --limit 20
 python scripts/ingest/extract_docs.py --rut 89.862.200-2 --dry-run   # prévia sem salvar
 python scripts/ingest/extract_docs.py --retry-failed                  # re-tenta extrações que falharam
+python scripts/ingest/extract_docs.py --refresh-links                 # re-consulta links s567 frescos on-the-fly
+python scripts/ingest/recover_failed_ocr.py --limit 50               # recupera PDFs escaneados via OCR (spa)
 
 # Extrair valores de multa em UF dos PDFs de sanções
 python scripts/ingest/extract_sanciones_monto.py           # processa todas sem monto_uf
