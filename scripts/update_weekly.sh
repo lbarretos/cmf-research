@@ -205,6 +205,22 @@ checkpoint_wal() {
 }
 checkpoint_wal "$DB"
 
+# Snapshot somente leitura para o analista (usuário "assistente"): só o .db, nunca .env/.git
+SHARE_DIR="/Users/Shared/cmf-research"
+if command -v sqlite3 >/dev/null && [ -f "$DB" ] && [ -d "$SHARE_DIR" ]; then
+  SNAP_TMP="$SHARE_DIR/.cmf_research.db.tmp"
+  rm -f "$SNAP_TMP" "$SNAP_TMP-journal"
+  if sqlite3 "$DB" ".backup '$SNAP_TMP'" >>"$LOG_FILE" 2>&1 \
+     && sqlite3 "$SNAP_TMP" "PRAGMA journal_mode=DELETE;" >/dev/null 2>>"$LOG_FILE" \
+     && chmod 644 "$SNAP_TMP" \
+     && mv -f "$SNAP_TMP" "$SHARE_DIR/cmf_research.db"; then
+    log "Snapshot compartilhado atualizado em $SHARE_DIR."
+  else
+    rm -f "$SNAP_TMP"
+    log "AVISO: falha ao atualizar snapshot compartilhado."
+  fi
+fi
+
 # Resumo estatístico
 if command -v sqlite3 >/dev/null && [ -f "$DB" ]; then
   RESUMO=$(sqlite3 "$DB" "SELECT 'docs='||count(*)||' com_texto='||sum(texto_extraido IS NOT NULL AND texto_extraido != '')||' chunks='||(SELECT count(*) FROM cmf_doc_chunks) FROM cmf_docs")
