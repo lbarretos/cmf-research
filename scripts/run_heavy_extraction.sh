@@ -22,6 +22,16 @@ if [ -f "$PROJECT_DIR/.env" ]; then
 fi
 DB="${SQLITE_PATH:-$PROJECT_DIR/data/cmf_research.db}"
 
+# Verificação de segurança para bancos em disco removível (/Volumes/...)
+if [[ "$DB" == /Volumes/* ]]; then
+  VOL_NAME=$(echo "$DB" | cut -d'/' -f3)
+  VOL_DIR="/Volumes/$VOL_NAME"
+  if [ ! -d "$VOL_DIR" ] || ! mount | grep -q "on $VOL_DIR "; then
+    echo "$(date '+%F %T') ERRO: O disco removível '$VOL_DIR' não está montado. Operação abortada." >&2
+    exit 1
+  fi
+fi
+
 if [ -x "$PROJECT_DIR/.venv/bin/python3" ]; then
   PYTHON="$PROJECT_DIR/.venv/bin/python3"
 else

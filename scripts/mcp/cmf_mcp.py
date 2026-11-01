@@ -37,15 +37,35 @@ if _ENV_PATH.exists():
             os.environ.setdefault(k.strip(), v.strip())
 _SQLITE_PATH = os.environ.get("SQLITE_PATH") or str(Path(__file__).parents[2] / "data" / "cmf_research.db")
 
-if not Path(_SQLITE_PATH).exists():
-    print(f"ERRO: banco SQLite não encontrado em {_SQLITE_PATH}", file=sys.stderr)
-    print("Execute: python scripts/run_migrations.py && python scripts/seed_companies.py", file=sys.stderr)
-    sys.exit(1)
+
+def _check_db_accessible() -> tuple[bool, str]:
+    p = Path(_SQLITE_PATH).expanduser()
+    try:
+        resolved = p.resolve()
+    except Exception:
+        resolved = p
+    parts = resolved.parts
+    if len(parts) >= 3 and parts[1] == "Volumes":
+        vol_path = Path("/Volumes") / parts[2]
+        if not vol_path.exists() or not os.path.ismount(str(vol_path)):
+            return False, f"O disco removível '{vol_path.name}' não está conectado ou montado."
+    if not p.exists():
+        return False, f"Banco SQLite não encontrado em {_SQLITE_PATH}."
+    return True, ""
+
+
+_ok, _err = _check_db_accessible()
+if not _ok:
+    print(f"AVISO: {_err}", file=sys.stderr)
+    print("Execute: python scripts/run_migrations.py && python scripts/seed_companies.py (ou conecte o disco)", file=sys.stderr)
 
 mcp = FastMCP("cmf-research")
 
 
 def _db() -> sqlite3.Connection:
+    ok, err = _check_db_accessible()
+    if not ok:
+        raise RuntimeError(f"ERRO: {err} Conecte o disco para consultar a base CMF.")
     conn = sqlite3.connect(_SQLITE_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
