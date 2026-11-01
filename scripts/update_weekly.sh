@@ -28,10 +28,20 @@ set -o pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-if [ -f "$PROJECT_DIR/.env" ]; then
+if [ -z "${SQLITE_PATH:-}" ] && [ -f "$PROJECT_DIR/.env" ]; then
   SQLITE_PATH=$(grep "^SQLITE_PATH=" "$PROJECT_DIR/.env" | cut -d'=' -f2- | tr -d '"'\'' ')
 fi
 DB="${SQLITE_PATH:-$PROJECT_DIR/data/cmf_research.db}"
+
+# Verificação de segurança para bancos em disco removível (/Volumes/...)
+if [[ "$DB" == /Volumes/* ]]; then
+  VOL_NAME=$(echo "$DB" | cut -d'/' -f3)
+  VOL_DIR="/Volumes/$VOL_NAME"
+  if [ ! -d "$VOL_DIR" ] || ! mount | grep -q "on $VOL_DIR "; then
+    echo "$(date '+%F %T') AVISO: O disco removível '$VOL_DIR' não está montado. Pulando execução semanal com segurança."
+    exit 0
+  fi
+fi
 
 if [ -z "${PYTHON:-}" ]; then
   if [ -x "$PROJECT_DIR/.venv/bin/python3" ]; then
@@ -205,19 +215,24 @@ checkpoint_wal() {
 }
 checkpoint_wal "$DB"
 
-# Snapshot somente leitura para o analista (usuário "assistente"): só o .db, nunca .env/.git
+# Snapshot / Acesso compartilhado para o analista (usuário "assistente")
 SHARE_DIR="/Users/Shared/cmf-research"
-if command -v sqlite3 >/dev/null && [ -f "$DB" ] && [ -d "$SHARE_DIR" ]; then
-  SNAP_TMP="$SHARE_DIR/.cmf_research.db.tmp"
-  rm -f "$SNAP_TMP" "$SNAP_TMP-journal"
-  if sqlite3 "$DB" ".backup '$SNAP_TMP'" >>"$LOG_FILE" 2>&1 \
-     && sqlite3 "$SNAP_TMP" "PRAGMA journal_mode=DELETE;" >/dev/null 2>>"$LOG_FILE" \
-     && chmod 644 "$SNAP_TMP" \
-     && mv -f "$SNAP_TMP" "$SHARE_DIR/cmf_research.db"; then
-    log "Snapshot compartilhado atualizado em $SHARE_DIR."
-  else
-    rm -f "$SNAP_TMP"
-    log "AVISO: falha ao atualizar snapshot compartilhado."
+if [ -d "$SHARE_DIR" ]; then
+  if [[ "$DB" == /Volumes/* ]]; then
+    ln -sf "$DB" "$SHARE_DIR/cmf_research.db"
+    log "Symlink compartilhado mantido em $SHARE_DIR/cmf_research.db -> $DB (0 bytes locais)."
+  elif command -v sqlite3 >/dev/null && [ -f "$DB" ]; then
+    SNAP_TMP="$SHARE_DIR/.cmf_research.db.tmp"
+    rm -f "$SNAP_TMP" "$SNAP_TMP-journal"
+    if sqlite3 "$DB" ".backup '$SNAP_TMP'" >>"$LOG_FILE" 2>&1 \
+       && sqlite3 "$SNAP_TMP" "PRAGMA journal_mode=DELETE;" >/dev/null 2>>"$LOG_FILE" \
+       && chmod 644 "$SNAP_TMP" \
+       && mv -f "$SNAP_TMP" "$SHARE_DIR/cmf_research.db"; then
+      log "Snapshot compartilhado atualizado em $SHARE_DIR."
+    else
+      rm -f "$SNAP_TMP"
+      log "AVISO: falha ao atualizar snapshot compartilhado."
+    fi
   fi
 fi
 

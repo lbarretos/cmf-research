@@ -68,11 +68,27 @@ def watchlist_ruts() -> List:
     return list(load_watchlist().keys())
 
 
+def _check_volume_mounted(path: Path) -> None:
+    """Verifica se o volume externo (/Volumes/...) está montado antes de operações de I/O."""
+    try:
+        path_resolved = path.expanduser().resolve()
+    except Exception:
+        path_resolved = path
+    parts = path_resolved.parts
+    if len(parts) >= 3 and parts[1] == "Volumes":
+        vol_path = Path("/Volumes") / parts[2]
+        if not vol_path.exists() or not os.path.ismount(str(vol_path)):
+            raise RuntimeError(
+                f"O disco removível '{vol_path}' não está montado. "
+                "Conecte o disco externo para acessar a base de dados."
+            )
+
+
 def get_sqlite_path() -> Path:
     """Retorna o caminho do banco SQLite via SQLITE_PATH env ou default ./data/cmf_research.db."""
     path_str = os.environ.get("SQLITE_PATH")
     if path_str:
-        return Path(path_str)
+        return Path(path_str).expanduser()
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     return DATA_DIR / "cmf_research.db"
 
@@ -80,6 +96,7 @@ def get_sqlite_path() -> Path:
 def get_db() -> sqlite3.Connection:
     """Abre e retorna conexão sqlite3. Ativa WAL mode e busy_timeout."""
     db_path = get_sqlite_path()
+    _check_volume_mounted(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
