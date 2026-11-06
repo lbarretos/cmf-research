@@ -19,3 +19,6 @@ data/tessdata/
 
 # Logs dos launchd jobs
 logs/
+
+# Skill local do Claude Code (não enviar ao repositório)
+.claude/skills/cmf-research/
