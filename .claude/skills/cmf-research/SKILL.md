@@ -1,86 +1,94 @@
 ---
 name: cmf-research
-description: Pesquisa em documentos, eventos regulatórios, governança e demonstrações financeiras de companhias abertas chilenas (Bolsa de Santiago / CMF) numa base SQLite local acessada pelo MCP cmf-research. Use esta skill para QUALQUER pergunta sobre fatos essenciais (hechos esenciales), atas de assembleias ordinárias e extraordinárias (actas de juntas), 12 maiores acionistas e estrutura societária, conselho de administração e gerentes executivos, constituição legal (escritura pública e registro comercial), filiais/subsidiárias de grupos econômicos, demonstrações contábeis IFRS (DRE, balanço, fluxo de caixa, capex, EBITDA), transações de insiders (Art. 20 da Ley 18.045), variações de controle acionário e aquisições relevantes (Art. 12 da Ley 18.045), sanções regulatórias da CMF, relatórios anuais integrados (Memorias NCG 461) e análise e discussão da administração (Análisis Razonado / MD&A). Acione sempre que o usuário citar um ticker chileno (SQM, FALABELLA, COPEC, ENEL, CMPC, CENCOSUD, LATAM, ANDINA, CCU, COLBUN, VAPORES, ENTEL, PARAUCO, AGUAS, CAP, BANCO DE CHILE, BCI...), RUT chileno, "CMF", "Bolsa de Santiago", ações chilenas, ou pedir para analisar o mercado chileno.
+description: Pesquisa em documentos, eventos regulatórios, governança e demonstrações financeiras de companhias abertas chilenas (Bolsa de Santiago / CMF) numa base SQLite local acessada pelo MCP cmf-research. Use esta skill para QUALQUER pergunta sobre fatos essenciais (hechos esenciales), atas de juntas de acionistas, 12 maiores acionistas, conselho e executivos, constituição legal, filiais, demonstrações IFRS (receita, EBITDA, lucro, dívida, caixa, capex), transações de insiders (Art. 20 Ley 18.045), cruzamentos de 10% de participação (Art. 12), sanções da CMF, Memorias Anuais (NCG 461) e Análisis Razonado (MD&A). Acione sempre que o usuário citar um ticker chileno (SQM, FALABELLA, COPEC, ENELCHILE, CMPC, CENCOSUD, LATAM, ANDINA, CCU, COLBUN, VAPORES, ENTEL, PARAUCO, AGUAS, CAP, QUINENCO...), um RUT chileno, "CMF", "Bolsa de Santiago" ou pedir análise do mercado chileno.
 ---
 
-# CMF Research — Chilean Equity Research & Regulatory Intelligence
+# CMF Research — mercado de capitais chileno
 
-Base de dados local e engine RAG cobrindo **as 9 seções regulatórias essenciais da CMF (Comisión para el Mercado Financiero do Chile)** para as 91 empresas da Bolsa de Santiago.
+Base SQLite local (`data/cmf_research.db`, WAL) com 91 empresas da watchlist, exposta pelo MCP `cmf-research` (19 ferramentas). Detalhes de schema em `references/schema.md`; receitas SQL prontas em `references/recipes.md`.
 
-- **Projeto:** `/Users/lucasbarreto/Documents/cmf-research`
-- **Banco de Dados:** SQLite local em WAL mode: `data/cmf_research.db`
-- **Servidor MCP:** `cmf-research` (stdio) expondo 18 ferramentas nativas.
-- **Acervo Indexado:** Mais de **137.000 chunks documentais** com ranking BM25/FTS5 e citação de páginas de relatórios de 2018 até o presente.
+## Regras de ouro
 
----
+1. **Ferramenta dedicada primeiro, `query` (SQL) depois.** As ferramentas já resolvem ticker/RUT/alias; SQL cru não resolve ticker em RUT para você (use `WHERE ticker = '...'` ou `rut_empresa = '...'`).
+2. **Texto indexado é em espanhol.** Traduza a busca antes de chamar RAG/FTS: "dividendo" → `dividendos`, "acordo de acionistas" → `pacto de accionistas`, "capex" → `inversiones`, `gastos de capital`, "arrendamento" → `arrendamiento`.
+3. **Declare ausência, nunca invente.** Se a ferramenta devolver vazio, diga o que falta e a última data disponível (ver "Cobertura real").
+4. **SQLite, não Postgres:** `LIKE` (sem `ILIKE`), `date('now','-1 year')`, `substr()`, FTS5 via `MATCH`. `query` aceita só `SELECT`/`WITH` e limita a 5000 linhas (padrão 500).
+5. **Sempre informe moeda e unidade.** Valores financeiros estão em **milhares** da moeda de reporte (USD para SQM/LATAM/mineração; CLP para a maioria das domésticas).
+6. **Cite a fonte:** documento, período e página (`Págs. 59–60`) para trechos do RAG; `id` do documento para hechos.
 
-## 1. O Banco é SQLite, Não Postgres
+## Que ferramenta usar
 
-As consultas ad-hoc via `query(sql)` utilizam o motor SQLite nativo. Evite dialeto Postgres:
-
-| Não Funciona | Use em SQLite |
+| Pergunta | Ferramenta |
 |---|---|
-| `ILIKE '%x%'` | `LIKE '%x%'` (SQLite já é case-insensitive para ASCII) |
-| `CURRENT_DATE - INTERVAL '1 year'` | `date('now', '-1 year')` |
-| `col::date`, `TO_CHAR(d, 'YYYY-MM')` | `substr(d, 1, 7)` (datas já são TEXT `YYYY-MM-DD`) |
-| `LEFT(txt, 100)` | `substr(txt, 1, 100)` |
-| `to_tsquery(...)` | FTS5 nativo: `cmf_doc_chunks_fts MATCH '...'` ou tool `buscar_trecho_analitico` |
+| Quais empresas existem / qual o RUT | `listar_empresas()` |
+| Eventos materiais, dividendos, M&A, diretoria (lista) | `buscar_documentos(rut, desde, ate, tipo, categoria, limit)` → `ler_documento(doc_id)` |
+| Localizar um termo em hechos/memorias/análises de **todas** as empresas | `buscar_texto(termo, rut?, limit)` (FTS5; frase exata com aspas) |
+| Pergunta qualitativa com citação de página (estratégia, capex, riscos, litio…) | `buscar_trecho_analitico(query, rut, tipo_doc, periodo, limit, max_tokens_budget)` |
+| Atas de assembleias | `buscar_actas(rut, tipo_junta, limit)` (+ RAG com `tipo_doc='acta_junta'`) |
+| Receita/EBITDA/lucro/ativos/dívida/caixa/capex por trimestre | `buscar_financeiros(rut, periodo)` |
+| Série histórica de uma conta | `buscar_serie_financeira(rut, conta, desde, ate, tipo)` |
+| Qualquer linha IFRS (patrimônio, custo de vendas, fluxo de caixa…) | `query` em `cmf_demonstrativos` (ver recipes) |
+| Maiores acionistas / controle | `buscar_accionistas(rut, periodo, serie)` |
+| Conselho e executivos | `buscar_directores(rut, tipo)` (`DIRECTOR`/`EJECUTIVO`) |
+| Compras/vendas de insiders | `buscar_transacoes(rut, desde, ate, tipo, categoria, limit)` |
+| Insiders + hechos de movimentação acionária | `buscar_movimentacoes_acionarias(rut, ...)` |
+| Cruzou 10% de participação | `buscar_transacoes_art12(rut, tipo_evento, limit)` |
+| Sanções CMF | `buscar_sancoes(rut)` |
+| Subsidiárias com EEFF arquivadas | `buscar_filiais(rut, periodo)` |
+| Escritura/registro de constituição | `buscar_constitucion(rut)` |
+| Estrutura do banco | `list_tables()`, `describe_table(t)` |
 
----
+`rut` aceita RUT (`93.007.000-9`), ticker (`SQM-B`, `SQM` por prefixo), alias de subsidiária/marca (`sodimac`, `jumbo`, `banco de chile`) ou parte do nome oficial.
 
-## 2. Mapa das 18 Ferramentas do MCP `cmf-research`
+## Fluxo recomendado
 
-Consulte a base **prioritariamente através das ferramentas dedicadas** antes de escrever SQL cru:
+1. **Resolver a empresa:** se houver dúvida, `listar_empresas()` ou `SELECT rut, ticker, nome_cmf FROM companies_cl WHERE ticker LIKE '%X%' OR lower(nome_cmf) LIKE '%x%'`.
+2. **Quantitativo** → `buscar_financeiros` / `buscar_serie_financeira`. **Qualitativo** → `buscar_trecho_analitico`. **Evento pontual** → `buscar_documentos` + `ler_documento`. **Governança** → `buscar_accionistas` / `buscar_directores`.
+3. **Triangular** quando relevante (ex.: compra de insider Art. 20 ± 7 dias de um Hecho Esencial; ver recipes).
+4. Responder com: conclusão + números em tabela + fontes + limitações de dados.
 
-### A. Governança, Cadastral & Estrutura Societária
-1. **`listar_empresas()`**: Retorna a watchlist completa das 91 empresas (ticker, nome oficial CMF, RUT, setor).
-2. **`buscar_constitucion(rut)`**: Escritura pública de fundação, data, notaria, registro de comércio de Santiago/região, fojas, decreto autorizador. Aceita ticker (ex: `"SQM-B"`) ou RUT.
-3. **`buscar_directores(rut, tipo="")`**: Composição do conselho de administração (`DIRECTOR`) e corpo executivo (`EJECUTIVO`), com cargos (Presidente, Vicepresidente, Gerente General, CFO), datas de nomeação e comitês.
-4. **`buscar_accionistas(rut, periodo="", serie="")`**: Posição dos 12 maiores acionistas, ações pagas, percentual de controle e desdobramento por série (ex: SQM Série A / Série B, Andina A/B). O consolidado fica sob a série `'TOTAL'`. Histórico disponível de 2018 a 2026.
+## Armadilhas verificadas (leia antes de responder)
 
-### B. Transações, Insiders & Mercado de Capitais
-5. **`buscar_transacoes_art12(rut)`**: Movimentações societárias relevantes do **Artigo 12 da Ley 18.045** (aquisições ou vendas que cruzam o limiar de 10% do capital ou blocos subsequentes de 5%).
-6. **`buscar_transacoes(rut, desde, ate, tipo, cat)`**: Transações de insiders do **Artigo 20 da Ley 18.045** (compras e vendas de diretores, gerentes, controladores e partes relacionadas).
-7. **`buscar_movimentacoes_acionarias(rut)`**: Visão unificada combinando transações de insiders (Art. 20) com Hechos Esenciales classificados de governança acionária.
-8. **`buscar_sancoes(rut)`**: Sanções e multas regulatórias aplicadas pela CMF a entidades e administradores (valores em UF e CLP).
+- **Financeiros são acumulados no ano (YTD), não trimestrais discretos.** `2026-Q2` = 6 meses; `2025-Q4` = ano cheio. Para o trimestre isolado: `Q2 − Q1` do mesmo ano (fluxos: receita, lucro, EBITDA, capex). Saldos (ativos, caixa, dívida) são pontuais e não se subtraem.
+- **`lucro_liq` em `cmf_financials` ≠ `profitloss` em `cmf_demonstrativos`** (o primeiro é atribuível ao controlador; o segundo inclui minoritários). Diga qual usou.
+- **`cmf_demonstrativos.conta` usa tags XBRL em inglês minúsculas** (`revenue`, `profitloss`, `assets`, `equity`, `costofsales`, `grossprofit`, `cashandcashequivalents`, `depreciationandamortisationexpense`, `cashflowsfromusedinoperatingactivities`, `financecosts`), **não** rótulos em espanhol. O exemplo "ingresos de actividades ordinarias" da docstring de `buscar_serie_financeira` não funciona. Descubra contas com `SELECT DISTINCT conta ... LIKE '%x%'`.
+- **Views `vw_dre_cl`, `vw_balanco_cl`, `vw_dfc_cl` estão praticamente vazias/NULL** (≈54 linhas úteis de 3.002). Não as use; prefira `cmf_financials` ou `cmf_demonstrativos`.
+- **`tipo_doc` do RAG é `memoria`** (não `memoria_anual`); os demais: `analisis_razonado`, `acta_junta`. Períodos: memoria/acta = `YYYY`; análises = `YYYY-QN`.
+- **`buscar_trecho_analitico` combina os termos com AND** — use poucos termos específicos; se vier vazio, remova termos. O primeiro trecho pode consumir todo o `max_tokens_budget` (padrão 2000); aumente-o ou reduza `limit` se precisar de variedade.
+- **Séries de ações em `cmf_accionistas`:** `TOTAL` (consolidado), `AA`/`BB` (SQM), `11` (outros). Filtre por `serie='TOTAL'` para percentual consolidado quando existir; sem filtro a ferramenta lista todas as séries.
+- **Art. 20:** `tipo_transacao` = `A` (compra, 4.828), `E` (venda, 2.160), `SVPE` (491) e raros `O`,`SCM`,`D`,`DP`. `monto_transacao = 1` é sentinela (124 linhas) — leia `observaciones`. `categoria` classifica diretoria/majoritário; 6.016 de 7.626 estão em `outro`.
+- **Art. 12:** só existem `CRUZO_10_PCT` e `HECHO_ESENCIAL_ART12`. Não há `VARIACAO_5_PCT` na base apesar da docstring.
+- **Sanções:** `monto_uf` e `monto_clp` estão **vazios em todas as 1.459 linhas** (extração de multas nunca rodou/produziu). Não informe valores de multa; reporte data, tipo e descrição, e ofereça `scripts/ingest/extract_sanciones_monto.py`. `es_watchlist=1` só em 59 linhas.
+- **Texto de hechos:** `ler_documento` só funciona para ~4.760 dos 12.051 documentos; ~3.980 têm `extracao_falhou=1` (PDF escaneado/link expirado). Se vier "sem texto extraído", entregue o `link_download` e avise. `buscar_texto` só enxerga documentos com texto.
+- **Links `s567` da CMF expiram.** Não prometa que um `link_download` antigo abre.
+- **Aliases:** `Banco de Chile` e `Banco Bice` etc. não são empresas da watchlist; aparecem só como subsidiárias via `company_aliases` (Quiñenco, Bicecorp…). BCI não está na base.
 
-### C. Demonstrações Contábeis & Grupos Econômicos
-9. **`buscar_financeiros(rut, periodo)`**: Balanço IFRS estruturado (Receita, Lucro Líquido, EBITDA, Ativos, Caixa, Dívida Bruta, Dívida Líquida, Capex).
-10. **`buscar_serie_financeira(rut, conta, desde, ate)`**: Série temporal histórica trimestral de uma conta (ex: receita líquida de 2018 a 2025).
-11. **`buscar_filiais(rut, periodo)`**: Lista de subsidiárias com demonstrações financeiras (EEFF) separadas de holdings complexas (ex: Quiñenco, AntarChile, Enel, Falabella) com links para download dos relatórios das subsidiárias.
+## Cobertura real (verificada em 2026-11)
 
-### D. RAG Documental com Citação Exata de Página
-12. **`buscar_trecho_analitico(termo, tipo_doc, rut, periodo, limit=5, max_tokens_budget=3000)`**:
-    - **A ferramenta RAG central.** Faz busca híbrida BM25 na tabela virtual FTS5 sobre os mais de 137.000 chunks de relatórios.
-    - Filtra por `tipo_doc` (`'memoria'` para Relatório Anual NCG 461, `'analisis_razonado'` para MD&A trimestral, `'acta_junta'` para assembleias).
-    - Devolve o **ID do chunk**, **Ticker**, **Ano/Trimestre**, **Páginas de origem (ex: Págs. 109–110)** e o **Texto exato**, respeitando o teto de tokens do prompt.
-13. **`buscar_documentos(rut, desde, ate, tipo, categoria, limit)`**: Catálogo de Hechos Esenciales e Atas de Juntas arquivados.
-14. **`ler_documento(doc_id)`**: Retorna o texto extraído completo de um Hecho Esencial específico pelo seu hash ID.
-15. **`buscar_texto(termo, rut)`**: Busca full-text cross-empresa no acervo de fatos essenciais.
+| Fonte | Empresas | Intervalo |
+|---|---|---|
+| Hechos / docs (`cmf_docs`, 12.051) | 91 | 2011-10 → 2026-10 |
+| Financeiros (`cmf_financials`, `cmf_demonstrativos`) | 87 (53 CLP + 34 USD, consolidado) | 2017-Q1 → 2026-Q2 |
+| Memorias (chunks) | 91 | 2018 → 2026 |
+| Análisis Razonado (chunks) | 54 | 2018 → 2025-Q4 |
+| Acionistas | 91 | **só 2025-09 → 2026-09** (5 períodos) |
+| Filiais | 76 | **só 2023-12 → 2024-12** |
+| Art. 20 | 80 | 2016-10 → 2026-10 |
+| Art. 12 (276 eventos) | — | 2012-01 → 2026-09 |
+| Sanções | 1.459 (59 da watchlist) | 2002-01 → 2026-09 |
+| Diretores/executivos | 1.420 (698 dir., 722 exec.) | snapshot atual |
 
-### E. Inspeção & Text-to-SQL Ad-Hoc
-16. **`list_tables()`**: Exibe as tabelas e views do banco com total de linhas atualizado.
-17. **`describe_table(table)`**: Exibe colunas, tipos e índices da tabela.
-18. **`query(sql, limit=50)`**: Executa comando `SELECT` somente-leitura com limite de segurança.
+Se o usuário pedir histórico de acionistas anterior a 2025 ou filiais pós-2024, diga que não está na base.
 
----
+## Pré-requisito operacional
 
-## 3. Particularidades do Mercado Chileno
+O banco é um symlink para `/Volumes/Barreto/cmf_research.db` (disco externo). Se as ferramentas devolverem "disco removível não conectado" ou `disk I/O error`, peça ao usuário para montar o volume; não tente recriar o banco.
 
-1. **RUT e Ticker:** Todas as ferramentas do MCP aceitam tanto o ticker (ex: `"FALABELLA"`, `"SQM-B"`, `"CENCOSUD"`) quanto o RUT oficial (ex: `"90.749.000-9"`). O MCP resolve os apelidos automaticamente via `company_aliases` e `companies_cl`.
-2. **Moedas:** No Chile, empresas de commodities/mineração reportam em **USD** (ex: SQM), companhias aéreas em USD (LATAM), e empresas domésticas/utilities em **CLP** ou **UF** (ex: Aguas Andinas, Falabella, Enel Chile). Sempre informe a moeda ao analista.
-3. **Séries de Ações:** Atenção redobrada para emissores com ações preferenciais ou multi-classe:
-   - **SQM:** Série A (direitos políticos de controle) e Série B (preferência econômica/dividendos e liquidez ADR).
-   - **Andina / Embonor:** Séries A e B.
-   - Sempre consulte a série `'TOTAL'` para percentuais consolidados de controle acionário.
-4. **NCG 461 (Norma de Carácter General):** As Memorias Anuais a partir de 2021 seguem padrão integrado ESG/Financeiro com seções padronizadas de governança, estratégia de negócios, riscos climáticos/regulatórios e indicadores operacionais.
+## Formato de resposta
 
----
+1. **Resumo executivo** (1–3 linhas, números-chave).
+2. **Tabela Markdown** com período, moeda/unidade e fonte.
+3. **Citações** do RAG no formato `[TICKER] memoria (2024) — Págs. X–Y`.
+4. **Limitações** (dados ausentes, YTD vs. trimestre, extração falha).
 
-## 4. Padrão de Resposta para Análise Financeira
-
-Ao responder perguntas do analista ou gestor:
-1. **Resumo Executivo Inicial:** Conclusão direta e números-chave em destaque.
-2. **Tabelas Estruturadas:** Use formatação Markdown clara.
-3. **Rastreabilidade e Citação de Fonte:** Sempre cite o documento, o período e o **número da página** ao extrair insights qualitativos do RAG (ex: *Memoria Anual 2024 SQM-B, Págs. 109–110*).
-4. **Ausência de Dados:** Se um período ou documento não existir na base, declare explicitamente como ausente ou aponte a data do último filing registrado, sem alucinar.
+Não dê recomendação personalizada de investimento; apresente fatos e dados.

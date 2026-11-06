@@ -1058,7 +1058,8 @@ def buscar_trecho_analitico(
     Parâmetros:
       query             — Termo ou frase de pesquisa em ESPANHOL (ex: 'ventas litio Salar', 'capex', 'dividendos')
       rut               — RUT, Ticker ou Nome da empresa para filtrar (ex: 'SQM', 'FALABELLA')
-      tipo_doc          — Filtro por tipo: 'analisis_razonado', 'memoria_anual', 'acta_junta' (ou vazio para todos)
+      tipo_doc          — Filtro por tipo: 'analisis_razonado', 'memoria', 'acta_junta' (ou vazio para todos;
+                          'memoria_anual' é aceito como sinônimo de 'memoria')
       periodo           — Período opcional (ex: '2024-Q4', '2024')
       limit             — Máximo de trechos a retornar (padrão: 5, máx: 15)
       max_tokens_budget — Orçamento máximo de tokens no contexto retornado (padrão: 2000)
@@ -1074,6 +1075,8 @@ def buscar_trecho_analitico(
         params.append(target_rut)
 
     if tipo_doc:
+        if tipo_doc == "memoria_anual":
+            tipo_doc = "memoria"
         filters.append("c.tipo_doc = ?")
         params.append(tipo_doc)
 
