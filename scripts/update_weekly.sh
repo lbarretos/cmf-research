@@ -25,6 +25,8 @@
 
 set -u
 set -o pipefail
+# launchd/cron têm PATH mínimo: garante /sbin (mount) e /usr/sbin
+export PATH="$PATH:/sbin:/usr/sbin"
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
@@ -170,8 +172,20 @@ FAILED=()
 run_step() {
   local name="$1"; shift
   log "==> $name: $*"
+  local ini
+  ini=$(wc -l <"$LOG_FILE" 2>/dev/null | tr -d ' ')
   if "$PYTHON" "$@" >>"$LOG_FILE" 2>&1; then
-    log "    OK  $name"
+    # Sucesso falso: o script saiu com 0 mas não coletou nada (site mudou / 403 engolido)
+    local seg n403 nnaoenc
+    seg=$(tail -n +"$((ini + 1))" "$LOG_FILE")
+    n403=$(printf '%s\n' "$seg" | grep -c "403 Forbidden")
+    nnaoenc=$(printf '%s\n' "$seg" | grep -c "não encontrad")
+    if printf '%s\n' "$seg" | grep -Eq "Total: 0 OK, [1-9][0-9]* falhas" || [ "$n403" -ge 5 ] || [ "$nnaoenc" -ge 10 ]; then
+      log "    FALHOU $name (saiu com 0 mas sem dados úteis: 403=$n403, entidade-não-encontrada=$nnaoenc) — ver $LOG_FILE"
+      FAILED+=("$name")
+    else
+      log "    OK  $name"
+    fi
   else
     log "    FALHOU $name (exit $?) — ver $LOG_FILE"
     FAILED+=("$name")
