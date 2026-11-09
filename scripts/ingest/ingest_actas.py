@@ -11,6 +11,7 @@ Uso:
   python scripts/ingest/ingest_actas.py --dry-run
 """
 import argparse
+from datetime import date, timedelta
 import re
 import sys
 import time
@@ -166,7 +167,13 @@ def ingest_actas(
     download_chunks: bool = False,
     dry_run: bool = False,
     fecha_desde: str = "01/01/2020",
+    dias: Optional[int] = None,
+    force: bool = False,
 ):
+    if dias is not None and dias > 0:
+        desde_dt = date.today() - timedelta(days=dias)
+        fecha_desde = desde_dt.strftime("%d/%m/%Y")
+
     watchlist = load_watchlist()
     if rut_filter:
         if rut_filter not in watchlist:
@@ -219,6 +226,14 @@ def ingest_actas(
         # Se solicitado, processa download e chunking dos 2 mais recentes
         if download_chunks:
             for doc in all_actas[:2]:
+                if not force:
+                    cur = conn.cursor()
+                    cur.execute("SELECT 1 FROM cmf_doc_chunks WHERE doc_id = ? LIMIT 1", (doc["id"],))
+                    already_chunked = cur.fetchone() is not None
+                    cur.close()
+                    if already_chunked:
+                        continue
+
                 chunks = process_acta_pdf(doc)
                 if chunks:
                     upsert(conn, "cmf_doc_chunks", chunks, conflict_col="id")
@@ -237,6 +252,8 @@ def main():
     parser.add_argument("--rut", help="Filtrar por RUT específico (ex: 93.007.000-9)")
     parser.add_argument("--download-chunks", action="store_true", help="Baixa PDFs e gera chunks de texto")
     parser.add_argument("--fecha-desde", default="01/01/2020", help="Data de início da consulta (DD/MM/YYYY)")
+    parser.add_argument("--dias", type=int, default=None, help="Número de dias para trás a consultar (ex: 120)")
+    parser.add_argument("--force", action="store_true", help="Força re-download e re-chunking de atas mesmo se já existirem no banco")
     parser.add_argument("--dry-run", action="store_true", help="Apenas exibe os dados sem salvar")
     args = parser.parse_args()
 
@@ -245,6 +262,8 @@ def main():
         download_chunks=args.download_chunks,
         dry_run=args.dry_run,
         fecha_desde=args.fecha_desde,
+        dias=args.dias,
+        force=args.force,
     )
 
 

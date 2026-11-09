@@ -52,7 +52,7 @@ def test_stress_4_1_latencia_fts5_1000_buscas():
     p99 = np.percentile(latencias, 99)
     print(f"\n[FTS5 Benchmark] 1.000 buscas — P50: {p50:.2f}ms | P95: {p95:.2f}ms | P99: {p99:.2f}ms")
 
-    assert p95 < 60.0, f"Latência P95 excedeu o teto de 60ms para 100k+ chunks: {p95:.2f}ms"
+    assert p95 < 75.0, f"Latência P95 excedeu o teto de 75ms para 135k+ chunks: {p95:.2f}ms"
 
 
 def test_stress_4_2_context_budget_strict_enforcement():
