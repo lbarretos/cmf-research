@@ -21,6 +21,18 @@ sys.path.insert(0, str(Path(__file__).parents[1] / "ingest"))
 from utils import get_db, DATA_DIR
 
 
+def format_context_header(r: dict) -> str:
+    """Gera preâmbulo contextual hierárquico para vetorização ótima em LLMs/RAG."""
+    ticker_str = f"[{r['ticker']}] " if r.get("ticker") else ""
+    tipo_str = r.get("tipo_doc") or "Documento"
+    periodo_str = f" ({r['periodo']})" if r.get("periodo") else ""
+    p_inicio = r.get("pagina_inicio") or "?"
+    p_fim = r.get("pagina_fim") or "?"
+    pag_str = f"Pág. {p_inicio}" if p_inicio == p_fim else f"Págs. {p_inicio}–{p_fim}"
+    secao_str = f" | Seção: {r['secao']}" if r.get("secao") else ""
+    return f"{ticker_str}{tipo_str}{periodo_str} — {pag_str}{secao_str}"
+
+
 def export_chunks(
     ticker: Optional[str] = None,
     tipo_doc: Optional[str] = None,
@@ -68,9 +80,12 @@ def export_chunks(
     if dry_run:
         print("Amostra do primeiro chunk:")
         sample = dict(rows[0])
+        header = format_context_header(sample)
         print(json.dumps({
             "id": sample["id"],
+            "context_header": header,
             "text": sample["texto"][:150] + "...",
+            "text_with_context": f"{header}\n\n" + sample["texto"][:150] + "...",
             "metadata": {k: sample[k] for k in sample if k not in ("id", "texto")}
         }, indent=2, ensure_ascii=False))
         return total
@@ -85,10 +100,14 @@ def export_chunks(
 
     if output_format == "jsonl":
         with open(out_path, "w", encoding="utf-8") as f:
-            for r in rows:
+            for row in rows:
+                r = dict(row)
+                header = format_context_header(r)
                 item = {
                     "id": r["id"],
+                    "context_header": header,
                     "text": r["texto"],
+                    "text_with_context": f"{header}\n\n{r['texto']}",
                     "metadata": {
                         "doc_id": r["doc_id"],
                         "rut_empresa": r["rut_empresa"],
@@ -107,9 +126,10 @@ def export_chunks(
     elif output_format == "chroma":
         payload = {
             "ids": [r["id"] for r in rows],
-            "documents": [r["texto"] for r in rows],
+            "documents": [f"{format_context_header(dict(r))}\n\n{r['texto']}" for r in rows],
             "metadatas": [
                 {
+                    "context_header": format_context_header(dict(r)),
                     "doc_id": r["doc_id"],
                     "rut_empresa": r["rut_empresa"],
                     "ticker": r["ticker"] or "",
@@ -132,7 +152,9 @@ def export_chunks(
             {
                 "id": r["id"],
                 "payload": {
+                    "context_header": format_context_header(dict(r)),
                     "text": r["texto"],
+                    "text_with_context": f"{format_context_header(dict(r))}\n\n{r['texto']}",
                     "doc_id": r["doc_id"],
                     "rut_empresa": r["rut_empresa"],
                     "ticker": r["ticker"],

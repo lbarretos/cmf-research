@@ -1087,9 +1087,19 @@ def buscar_trecho_analitico(
     if _chunks_fts5_available():
         # Sanitiza query para FTS5: remove pontuações perigosas se não for sintaxe explícita
         sanitized_query = query.replace("'", " ").replace('"', " ").replace(";", " ")
-        terms = [t.strip() for t in sanitized_query.split() if t.strip()]
-        fts_match = " AND ".join(terms) if terms else query
+        raw_terms = [t.strip() for t in sanitized_query.split() if t.strip()]
 
+        # Stopwords comuns em espanhol e português para evitar falsos negativos em modo estrito
+        _STOPWORDS = {
+            "de", "la", "el", "en", "y", "o", "con", "para", "por", "que", "un", "una",
+            "los", "las", "del", "al", "a", "da", "do", "em", "no", "na", "dos", "das",
+            "se", "e", "os", "as", "sobre", "su", "sus"
+        }
+        discriminant_terms = [t for t in raw_terms if t.lower() not in _STOPWORDS]
+        terms = discriminant_terms if discriminant_terms else raw_terms
+
+        # 1. Tentativa estrita (AND)
+        fts_match = " AND ".join(terms) if terms else query
         fts_where = ["cmf_doc_chunks_fts MATCH ?"] + filters
         fts_params = [fts_match] + params
 
@@ -1103,9 +1113,27 @@ def buscar_trecho_analitico(
             ORDER BY rank ASC
             LIMIT ?
         """
-        fts_params.append(lim)
-        rows = _sql(query_sql, fts_params)
-        fonte = "FTS5 BM25"
+        rows = _sql(query_sql, fts_params + [lim])
+        fonte = "FTS5 BM25 (AND)"
+
+        # 2. Se estrito não retornou resultados e há múltiplos termos, tenta casamento flexível (OR com BM25)
+        if not rows and len(terms) > 1:
+            fts_or_match = " OR ".join(terms)
+            fts_or_where = ["cmf_doc_chunks_fts MATCH ?"] + filters
+            fts_or_params = [fts_or_match] + params
+            query_or_sql = f"""
+                SELECT c.id, c.rut_empresa, c.ticker, c.tipo_doc, c.periodo,
+                       c.pagina_inicio, c.pagina_fim, c.secao, c.texto, c.token_count,
+                       bm25(cmf_doc_chunks_fts) as rank
+                FROM cmf_doc_chunks_fts fts
+                JOIN cmf_doc_chunks c ON c.rowid = fts.rowid
+                WHERE {' AND '.join(fts_or_where)}
+                ORDER BY rank ASC
+                LIMIT ?
+            """
+            rows = _sql(query_or_sql, fts_or_params + [lim])
+            if rows:
+                fonte = "FTS5 BM25 (OR relaxado)"
     else:
         # Fallback LIKE
         like_where = ["lower(c.texto) LIKE ?"] + filters

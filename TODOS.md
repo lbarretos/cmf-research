@@ -87,5 +87,15 @@
   - Modo incremental para atas de assembleia (`ingest_actas.py --dias 120`) e bypass de download/chunking para documentos já indexados em `cmf_doc_chunks`.
   - Ativação de `export PYTHONUNBUFFERED=1` em `update_weekly.sh` e `run_heavy_extraction.sh` garantindo logs cronológicos e imediatos em `launchd.out.log`.
 
+- [x] **Otimizações Prioridade 3 (RAG Híbrido, Enriquecimento Contextual & CLI rag_search):**
+  - Fallback progressivo e stopword filtering em `scripts/mcp/cmf_mcp.py` (`buscar_trecho_analitico`): execução estrita (`AND`) e fallback flexível (`OR` ponderado por pontuação BM25), eliminando falsos negativos em pesquisas conversacionais/linguagem natural.
+  - Enriquecimento de contexto com `format_context_header()` em `scripts/export/export_rag.py` adicionando cabeçalhos estruturados `[TICKER] TipoDoc (Período) — Págs. X-Y | Seção: Z` em `jsonl`, `chroma` e `qdrant`.
+  - Utilitário de linha de comando `scripts/analysis/rag_search.py` para pesquisas analíticas rápidas via terminal e saída formatada em JSON para agentes externos.
+
+- [ ] **Prioridade 4: Mapeamento de Grupos Econômicos & Controle Societário:**
+  - Script analítico `scripts/analysis/map_holdings.py` para detecção de estruturas piramidais e participações cruzadas (ex: Grupos Luksic, Matte, Angelini).
+  - Visualização ASCII/Markdown e integração MCP com ferramenta `mapear_grupo_economico`.
+
+
 
 
