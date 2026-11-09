@@ -202,6 +202,7 @@ run_step "seed_companies" "$PROJECT_DIR/scripts/seed_companies.py"
 run_step "hechos"         "$PROJECT_DIR/scripts/ingest/ingest_hechos.py"
 run_step "art20"          "$PROJECT_DIR/scripts/ingest/ingest_art20.py"
 run_step "sanciones"      "$PROJECT_DIR/scripts/ingest/ingest_sanciones.py"
+run_step "sanciones_monto" "$PROJECT_DIR/scripts/ingest/extract_sanciones_monto.py" --limit "$EXTRACT_LIMIT" --workers 4
 run_step "actas"          "$PROJECT_DIR/scripts/ingest/ingest_actas.py" --download-chunks --dias 120
 run_step "financials"     "$PROJECT_DIR/scripts/ingest/ingest_financials.py" --ano "$(date +%Y)"
 run_step "constitucion"   "$PROJECT_DIR/scripts/ingest/ingest_constitucion.py"

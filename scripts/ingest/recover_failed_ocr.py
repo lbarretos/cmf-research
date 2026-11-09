@@ -46,6 +46,7 @@ except ImportError:
     pytesseract = None         # type: ignore
     _OCR_AVAILABLE = False
 
+_PDFIUM_LOCK = threading.Lock()
 HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -91,9 +92,11 @@ def extract_content(pdf_bytes: bytes) -> tuple[str, str]:
     # 2.2 Fallback para pypdfium2 (independente de poppler do sistema)
     if not images and pdfium is not None:
         try:
-            doc = pdfium.PdfDocument(bytes(pdf_bytes))
-            num = min(len(doc), MAX_PAGES_OCR)
-            images = [doc[i].render(scale=2).to_pil() for i in range(num)]
+            with _PDFIUM_LOCK:
+                doc = pdfium.PdfDocument(bytes(pdf_bytes))
+                num = min(len(doc), MAX_PAGES_OCR)
+                images = [doc[i].render(scale=2).to_pil() for i in range(num)]
+                doc.close()
         except Exception:
             images = None
 
@@ -133,7 +136,7 @@ def process_doc_worker(
             time.sleep(REQUEST_DELAY_S)
             res = client.get(link)
             if res.status_code == 403 and "s567" in link:
-                fresh_link = get_fresh_link(conn, rut, doc_id)
+                fresh_link = get_fresh_link(None, rut, doc_id)
                 if fresh_link and fresh_link != link:
                     link = fresh_link
                     res = client.get(link)

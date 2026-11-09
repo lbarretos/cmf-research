@@ -81,11 +81,12 @@ python scripts/ingest/extract_docs.py --rut 89.862.200-2 --dry-run   # prévia s
 python scripts/ingest/extract_docs.py --retry-failed                  # re-tenta extrações que falharam
 python scripts/ingest/extract_docs.py --refresh-links                 # re-consulta links s567 frescos on-the-fly
 python scripts/ingest/recover_failed_ocr.py --limit 50               # recupera PDFs escaneados via OCR (spa)
+python scripts/ingest/recover_failed_ocr.py --all --workers 4            # processa todo o acervo histórico pendente via OCR
 
 # Extrair valores de multa em UF dos PDFs de sanções
-python scripts/ingest/extract_sanciones_monto.py           # processa todas sem monto_uf
-python scripts/ingest/extract_sanciones_monto.py --limit 50  # processa até 50
-python scripts/ingest/extract_sanciones_monto.py --dry-run  # mostra sem salvar
+python scripts/ingest/extract_sanciones_monto.py                         # processa todas sem monto_uf
+python scripts/ingest/extract_sanciones_monto.py --limit 50 --workers 4  # processa até 50 em paralelo
+python scripts/ingest/extract_sanciones_monto.py --dry-run               # mostra sem salvar
 
 # Resetar extrações para re-tentar
 python scripts/reset_failed_extractions.py    # marca extracao_falhou como 0
