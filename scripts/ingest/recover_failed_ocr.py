@@ -5,9 +5,11 @@ Suporta renderização de imagens via pypdfium2 (sem dependências externas) ou 
 e revalida links s567 temporários da CMF on-the-fly caso retornem HTTP 403.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import io
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -116,11 +118,49 @@ def extract_content(pdf_bytes: bytes) -> tuple[str, str]:
     return "", ""
 
 
+def process_doc_worker(
+    doc: tuple,
+    client: httpx.Client,
+    conn,
+    download_lock: threading.Lock,
+) -> tuple[str, str, str, str, str, str, Optional[str]]:
+    """Baixa e extrai conteúdo de um documento com OCR. Retorna (doc_id, ticker, fecha, tipo, texto, metodo, erro)."""
+    doc_id, rut, ticker, fecha, tipo, link, desc = doc
+
+    # Download do PDF protegido por lock e delay de rate-limit
+    try:
+        with download_lock:
+            time.sleep(REQUEST_DELAY_S)
+            res = client.get(link)
+            if res.status_code == 403 and "s567" in link:
+                fresh_link = get_fresh_link(conn, rut, doc_id)
+                if fresh_link and fresh_link != link:
+                    link = fresh_link
+                    res = client.get(link)
+    except Exception as e:
+        return doc_id, ticker, fecha, tipo, "", "", f"Erro HTTP: {e}"
+
+    if res.status_code != 200:
+        return doc_id, ticker, fecha, tipo, "", "", f"HTTP {res.status_code}"
+
+    # OCR / processamento de imagem roda em paralelo fora do lock
+    try:
+        texto, metodo = extract_content(res.content)
+        if metodo:
+            return doc_id, ticker, fecha, tipo, texto, metodo, None
+        return doc_id, ticker, fecha, tipo, "", "", "PDF sem texto legível ou OCR abaixo do threshold"
+    except Exception as e:
+        return doc_id, ticker, fecha, tipo, "", "", f"Erro OCR: {e}"
+
+
 def main():
     parser = argparse.ArgumentParser(description="Recupera documentos com extracao_falhou=1 aplicando OCR.")
     parser.add_argument("--rut", help="Filtra apenas este RUT de empresa")
     parser.add_argument("--tipo", help="Filtra por tipo de documento (ex: 'Hecho Esencial')")
+    parser.add_argument("--ano", type=int, help="Filtra documentos por ano específico (ex: 2026)")
+    parser.add_argument("--desde", help="Data mínima dos documentos a processar (YYYY-MM-DD)")
     parser.add_argument("--limit", type=int, default=50, help="Limite de documentos a processar (default: 50)")
+    parser.add_argument("--workers", type=int, default=4, help="Número de workers paralelos para OCR (default: 4)")
     parser.add_argument("--all", action="store_true", help="Processa todos os documentos pendentes sem limite")
     parser.add_argument("--dry-run", action="store_true", help="Apenas simula o processo sem gravar no banco")
     args = parser.parse_args()
@@ -140,6 +180,12 @@ def main():
     if args.tipo:
         filters.append("tipo = ?")
         params.append(args.tipo)
+    if args.ano:
+        filters.append("substr(fecha, 1, 4) = ?")
+        params.append(str(args.ano))
+    elif args.desde:
+        filters.append("fecha >= ?")
+        params.append(args.desde)
 
     where_clause = " AND ".join(filters)
     limit_clause = f"LIMIT {args.limit}" if (args.limit and not args.all) else ""
@@ -154,36 +200,34 @@ def main():
     cur.execute(query, params)
     docs = cur.fetchall()
     total = len(docs)
-    print(f"=== Iniciando Recuperação OCR de {total} Documentos com Falha ===")
+    print(f"=== Iniciando Recuperação OCR de {total} Documentos com Falha (Workers: {args.workers}) ===")
+
+    if total == 0:
+        print("Nenhum documento encontrado com os filtros informados.")
+        conn.close()
+        return
+
+    if args.dry_run:
+        for idx, (doc_id, rut, ticker, fecha, tipo, link, desc) in enumerate(docs[:10], 1):
+            print(f"[{idx}/{total}] {ticker} | {fecha} | {tipo} | {doc_id} — [dry-run]")
+        conn.close()
+        return
 
     recuperados = 0
+    recuperados_pdfplumber = 0
+    recuperados_ocr = 0
     falhados = 0
 
     client = httpx.Client(headers=HEADERS, timeout=30, follow_redirects=True)
+    download_lock = threading.Lock()
+    t_inicio = time.time()
 
     try:
-        for idx, (doc_id, rut, ticker, fecha, tipo, link, desc) in enumerate(docs, 1):
-            print(f"[{idx}/{total}] {ticker} | {fecha} | {tipo} | {doc_id}...")
-            if args.dry_run:
-                print("   [dry-run] pulando")
-                continue
-
-            try:
-                res = client.get(link)
-                # Se 403 e link s567, tenta revalidar link fresco on-the-fly
-                if res.status_code == 403 and "s567" in link:
-                    print("   HTTP 403 detectado em link s567. Re-consultando token fresco on-the-fly...")
-                    fresh_link = get_fresh_link(conn, rut, doc_id)
-                    if fresh_link and fresh_link != link:
-                        link = fresh_link
-                        res = client.get(link)
-
-                if res.status_code != 200:
-                    print(f"   HTTP {res.status_code} — mantido como falha")
-                    falhados += 1
-                    continue
-
-                texto, metodo = extract_content(res.content)
+        if args.workers <= 1:
+            for idx, doc in enumerate(docs, 1):
+                doc_id, ticker, fecha, tipo, texto, metodo, erro = process_doc_worker(
+                    doc, client, conn, download_lock
+                )
                 if metodo:
                     conn.execute(
                         """UPDATE cmf_docs
@@ -192,25 +236,50 @@ def main():
                         (texto, metodo, doc_id),
                     )
                     conn.commit()
-                    print(f"   OK [{metodo}] — {len(texto):,} caracteres extraídos")
+                    print(f"[{idx}/{total}] {ticker} | {fecha} | {tipo} | OK [{metodo}] — {len(texto):,} chars")
                     recuperados += 1
+                    if metodo == "ocr":
+                        recuperados_ocr += 1
+                    else:
+                        recuperados_pdfplumber += 1
                 else:
-                    print("   FALHA — PDF sem texto legível ou imagens ilegíveis")
+                    print(f"[{idx}/{total}] {ticker} | {fecha} | {tipo} | FALHA ({erro})")
                     falhados += 1
-
-            except Exception as e:
-                print(f"   ERRO: {e}")
-                falhados += 1
-
-            time.sleep(REQUEST_DELAY_S)
-
+        else:
+            with ThreadPoolExecutor(max_workers=args.workers) as executor:
+                futures = {
+                    executor.submit(process_doc_worker, doc, client, conn, download_lock): doc
+                    for doc in docs
+                }
+                for idx, future in enumerate(as_completed(futures), 1):
+                    doc_id, ticker, fecha, tipo, texto, metodo, erro = future.result()
+                    if metodo:
+                        conn.execute(
+                            """UPDATE cmf_docs
+                               SET texto_extraido = ?, extracao_falhou = 0, metodo_extracao = ?
+                               WHERE id = ?""",
+                            (texto, metodo, doc_id),
+                        )
+                        conn.commit()
+                        print(f"[{idx}/{total}] {ticker} | {fecha} | {tipo} | OK [{metodo}] — {len(texto):,} chars")
+                        recuperados += 1
+                        if metodo == "ocr":
+                            recuperados_ocr += 1
+                        else:
+                            recuperados_pdfplumber += 1
+                    else:
+                        print(f"[{idx}/{total}] {ticker} | {fecha} | {tipo} | FALHA ({erro})")
+                        falhados += 1
     finally:
         client.close()
         conn.close()
 
+    tempo_total = time.time() - t_inicio
     print(f"\n=== Resumo da Recuperação OCR ===")
-    print(f"Total processados: {total}")
+    print(f"Total processados: {total} em {tempo_total:.1f}s ({tempo_total/total:.2f}s por doc)" if total else "Nenhum")
     print(f"Recuperados com sucesso: {recuperados} ({recuperados/total*100:.1f}%)" if total else "Nenhum")
+    print(f"  - via OCR tesseract (spa): {recuperados_ocr}")
+    print(f"  - via pdfplumber (revalidado): {recuperados_pdfplumber}")
     print(f"Permaneceram com falha: {falhados}")
 
 

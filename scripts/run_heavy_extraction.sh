@@ -197,11 +197,15 @@ run_phase "3. Análisis Razonado MD&A (2018-2025)" \
 run_phase "4. Extração de Texto de PDFs cmf_docs" \
   "$PROJECT_DIR/scripts/ingest/extract_docs.py" --all --limit 100
 
-# 5. Chunking de Atas com texto extraído para o motor RAG
-run_phase "5. Indexação RAG de Atas" \
+# 5. Recuperação OCR de PDFs Escaneados com Falha
+run_phase "5. Recuperação OCR de PDFs Escaneados" \
+  "$PROJECT_DIR/scripts/ingest/recover_failed_ocr.py" --all --workers 4
+
+# 6. Chunking de Atas com texto extraído para o motor RAG
+run_phase "6. Indexação RAG de Atas" \
   "$PROJECT_DIR/scripts/ingest/chunk_extracted_actas.py"
 
-# 6. Esvaziamento e compactação do WAL
+# 7. Esvaziamento e compactação do WAL
 log ""
 log "Realizando checkpoint TRUNCATE do WAL no SQLite..."
 "$PYTHON" - <<PYEOF >> "$LOG_FILE" 2>&1

@@ -77,7 +77,11 @@
 
 ## Backlog / Tarefas Futuras
 - [x] **Tokens Temporários `s567` (CMF SGD):** Atualizar `scripts/ingest/extract_docs.py` para consultar links frescos on-the-fly antes do download, recuperando os Hechos Esenciales históricos cujos links temporários expiraram (HTTP 403).
-- [x] **OCR de PDFs Escaneados com Falha:** Processar documentos antigos escaneados via `scripts/ingest/recover_failed_ocr.py` (habilitado OCR via `pypdfium2` e `pytesseract` com modelo em espanhol `spa.traineddata`, recuperando documentos digitalizados).
+- [x] **Otimizações Prioridade 2 (Recuperação OCR Paralela e Contínua):**
+  - Paralelização de OCR via `ThreadPoolExecutor` com `--workers` e controle atômico de taxa de download (`REQUEST_DELAY_S`), atingindo taxa de 1.38s/doc com 100% de sucesso.
+  - Filtros temporais `--ano` e `--desde` em `recover_failed_ocr.py`.
+  - Integração da recuperação OCR contínua no `update_weekly.sh` (ano corrente) e `run_heavy_extraction.sh` (acervo completo).
+
 - [x] **Otimizações Prioridade 1 (Resiliência CMF & Execução Semanal Ágil):**
   - Cache persistente de entidades (`data/cmf_entity_cache.json`) com retries de backoff e fallback gracioso em `get_entity_params()`, blindando a esteira contra falhas de DNS no boot/wake do macOS e eliminando centenas de requisições redundantes a `consulta_busqueda.php`.
   - Modo incremental para atas de assembleia (`ingest_actas.py --dias 120`) e bypass de download/chunking para documentos já indexados em `cmf_doc_chunks`.

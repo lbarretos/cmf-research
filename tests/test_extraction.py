@@ -139,3 +139,49 @@ class TestPypdfium2OcrFallback:
         assert method == "ocr"
         assert text == ocr_text
 
+
+class TestRecoverFailedOcr:
+    def test_process_doc_worker_success_ocr(self):
+        import threading
+        import recover_failed_ocr
+
+        doc = ("doc_abc", "93.007.000-9", "SQM-B", "2026-05-10", "Hecho Esencial", "http://cmf.cl/test.pdf", "desc")
+        mock_client = MagicMock()
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.content = b"%PDF-dummy"
+        mock_client.get.return_value = mock_resp
+        mock_conn = MagicMock()
+        lock = threading.Lock()
+
+        with patch("recover_failed_ocr.extract_content", return_value=("Texto extraído via OCR", "ocr")):
+            doc_id, ticker, fecha, tipo, texto, metodo, erro = recover_failed_ocr.process_doc_worker(
+                doc, mock_client, mock_conn, lock
+            )
+
+        assert doc_id == "doc_abc"
+        assert metodo == "ocr"
+        assert texto == "Texto extraído via OCR"
+        assert erro is None
+
+    def test_process_doc_worker_handles_http_error(self):
+        import threading
+        import recover_failed_ocr
+
+        doc = ("doc_err", "93.007.000-9", "SQM-B", "2026-05-10", "Hecho Esencial", "http://cmf.cl/test.pdf", "desc")
+        mock_client = MagicMock()
+        mock_resp = MagicMock()
+        mock_resp.status_code = 404
+        mock_client.get.return_value = mock_resp
+        mock_conn = MagicMock()
+        lock = threading.Lock()
+
+        doc_id, ticker, fecha, tipo, texto, metodo, erro = recover_failed_ocr.process_doc_worker(
+            doc, mock_client, mock_conn, lock
+        )
+
+        assert doc_id == "doc_err"
+        assert metodo == ""
+        assert "HTTP 404" in erro
+
+

@@ -217,6 +217,9 @@ if [ "$RETRY_FAILED" = "1" ]; then
 fi
 run_step "extract_docs" "${EXTRACT_ARGS[@]}"
 
+# Recuperação OCR de documentos escaneados do ano corrente
+run_step "recover_ocr" "$PROJECT_DIR/scripts/ingest/recover_failed_ocr.py" --ano "$(date +%Y)" --limit "$EXTRACT_LIMIT" --workers 4
+
 # Esvaziamento seguro do WAL no SQLite
 checkpoint_wal() {
   local db_path="$1"
