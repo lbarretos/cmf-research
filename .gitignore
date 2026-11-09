@@ -3,6 +3,7 @@ __pycache__/
 *.pyc
 *.pyo
 .DS_Store
+.vscode/
 *.egg-info/
 .venv/
 venv/

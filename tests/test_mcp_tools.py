@@ -47,8 +47,20 @@ if _orig_sqlite_path is not None:
     os.environ["SQLITE_PATH"] = _orig_sqlite_path
     cmf_mcp._SQLITE_PATH = _orig_sqlite_path
 else:
-    os.environ.pop("SQLITE_PATH", None)
-    cmf_mcp._SQLITE_PATH = str(PROJ / "data" / "cmf_research.db")
+    _env_f = PROJ / ".env"
+    _env_val = None
+    if _env_f.exists():
+        for line in _env_f.read_text(encoding="utf-8").splitlines():
+            if line.startswith("SQLITE_PATH="):
+                _env_val = line.split("=", 1)[1].strip().strip('"\'')
+                break
+    if _env_val:
+        os.environ["SQLITE_PATH"] = _env_val
+        cmf_mcp._SQLITE_PATH = _env_val
+    else:
+        os.environ.pop("SQLITE_PATH", None)
+        cmf_mcp._SQLITE_PATH = str(PROJ / "data" / "cmf_research.db")
+
 
 
 

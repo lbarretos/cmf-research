@@ -13,6 +13,7 @@ Exemplos de uso:
 """
 import argparse
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -22,7 +23,28 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 REPO_ROOT = Path(__file__).parents[2].resolve()
 DATA_DIR = REPO_ROOT / "data"
-DEFAULT_DB_PATH = DATA_DIR / "cmf_research.db"
+_ENV_PATH = REPO_ROOT / ".env"
+
+
+def get_db_path() -> Path:
+    """Retorna o caminho do SQLite via os.environ, .env ou default data/cmf_research.db."""
+    p = os.environ.get("SQLITE_PATH")
+    if p and "cmf_mcp_test_" not in p:
+        return Path(p).expanduser()
+    if _ENV_PATH.exists():
+        for line in _ENV_PATH.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and line.startswith("SQLITE_PATH="):
+                val = line.split("=", 1)[1].strip().strip('"\'')
+                if val:
+                    return Path(val).expanduser()
+    return DATA_DIR / "cmf_research.db"
+
+
+DEFAULT_DB_PATH = get_db_path()
+
+
+
 
 
 def normalize_text(s: Optional[str]) -> str:
@@ -102,7 +124,9 @@ CANONICAL_GROUPS = {
 }
 
 
-def get_db_connection(db_path: Path = DEFAULT_DB_PATH) -> sqlite3.Connection:
+def get_db_connection(db_path: Optional[Path] = None) -> sqlite3.Connection:
+    if db_path is None:
+        db_path = get_db_path()
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     return conn
