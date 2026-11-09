@@ -45,8 +45,11 @@ import cmf_mcp  # noqa: E402 — importado após setar SQLITE_PATH
 # Restaura SQLITE_PATH para não vazar para os testes de stress que usam o banco real local
 if _orig_sqlite_path is not None:
     os.environ["SQLITE_PATH"] = _orig_sqlite_path
+    cmf_mcp._SQLITE_PATH = _orig_sqlite_path
 else:
     os.environ.pop("SQLITE_PATH", None)
+    cmf_mcp._SQLITE_PATH = str(PROJ / "data" / "cmf_research.db")
+
 
 
 # ── Fixtures ─────────────────────────────────────────────────────────────────
@@ -587,5 +590,19 @@ class TestBuscarTrechoAnalitico:
     def test_buscar_trecho_sem_resultado(self):
         result = cmf_mcp.buscar_trecho_analitico("termo_completamente_inexistente")
         assert "Nenhum trecho analítico" in result
+
+
+class TestMapearGrupoEconomico:
+    def test_mapear_grupo_vazio_retorna_lista(self):
+        result = cmf_mcp.mapear_grupo_economico()
+        assert "CONGLOMERADOS ECONÔMICOS" in result
+        assert "Grupo Luksic" in result
+
+    def test_mapear_grupo_luksic(self):
+        result = cmf_mcp.mapear_grupo_economico(grupo="luksic")
+        assert "GRUPO LUKSIC" in result
+        assert "PIRÂMIDE DE CONTROLE" in result
+        assert "GOVERNANÇA CRUZADA" in result
+
 
 

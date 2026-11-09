@@ -92,9 +92,14 @@
   - Enriquecimento de contexto com `format_context_header()` em `scripts/export/export_rag.py` adicionando cabeçalhos estruturados `[TICKER] TipoDoc (Período) — Págs. X-Y | Seção: Z` em `jsonl`, `chroma` e `qdrant`.
   - Utilitário de linha de comando `scripts/analysis/rag_search.py` para pesquisas analíticas rápidas via terminal e saída formatada em JSON para agentes externos.
 
-- [ ] **Prioridade 4: Mapeamento de Grupos Econômicos & Controle Societário:**
-  - Script analítico `scripts/analysis/map_holdings.py` para detecção de estruturas piramidais e participações cruzadas (ex: Grupos Luksic, Matte, Angelini).
-  - Visualização ASCII/Markdown e integração MCP com ferramenta `mapear_grupo_economico`.
+- [x] **Otimizações Prioridade 4 (Mapeamento de Grupos Econômicos & Controle Societário):**
+  - Script analítico e CLI `scripts/analysis/map_holdings.py` com detecção de pirâmides acionárias, participações cruzadas diretas e via filiais para os maiores conglomerados chilenos (Grupos Luksic, Matte, Angelini, Pampa / Cascadas SQM, Paulmann / Cencosud, Claro, CAP / Invercap, Enel).
+  - Algoritmo de descoberta automática de clusters e redes societárias (`detect_group_for_ticker` e `detect_all_clusters`).
+  - Mapeamento de governança cruzada (*interlocking directorates*) identificando conselheiros que atuam simultaneamente em múltiplos conselhos de administração do grupo.
+  - Alertas integrados de movimentações de limiares acionários conforme o Artigo 12 da Ley de Mercado de Valores.
+  - Nova ferramenta MCP no `scripts/mcp/cmf_mcp.py`: `mapear_grupo_economico(grupo, ticker)`.
+  - Cobertura completa de testes automatizados em `tests/test_priority4_holdings.py` e `tests/test_mcp_tools.py`.
+
 
 
 

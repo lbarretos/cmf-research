@@ -122,9 +122,9 @@ Para configurar manualmente, adicione ao `~/.claude.json`:
 }
 ```
 
-Ferramentas disponíveis (18 ferramentas):
+Ferramentas disponíveis (19 ferramentas):
 - **RAG & Docs:** `buscar_trecho_analitico` (BM25 FTS5 com citação de página), `buscar_documentos`, `ler_documento`, `buscar_texto`.
-- **Governança & Cadastro:** `buscar_constitucion`, `buscar_directores`, `buscar_accionistas`, `buscar_filiais`, `buscar_actas`.
+- **Governança & Cadastro:** `mapear_grupo_economico` (controle societário, pirâmide acionária e conselheiros cruzados), `buscar_constitucion`, `buscar_directores`, `buscar_accionistas`, `buscar_filiais`, `buscar_actas`.
 - **Finanças & Eventos:** `buscar_financeiros`, `buscar_serie_financeira`, `buscar_transacoes` (Art. 20), `buscar_movimentacoes_acionarias`, `buscar_transacoes_art12`, `buscar_sancoes`.
 - **Inspeção:** `listar_empresas`, `list_tables`, `describe_table`, `query`.
 

@@ -129,9 +129,9 @@ bash scripts/run_heavy_extraction.sh --stop
 
 ---
 
-## 3. Ferramentas MCP (18 Ferramentas Universais)
+## 3. Ferramentas MCP (19 Ferramentas Universais)
 
-O servidor MCP (`scripts/mcp/cmf_mcp.py`) disponibiliza 18 ferramentas com suporte a **resolução universal de identificadores** (aceita Ticker oficial como `FALABELLA`, `SQM`, `CENCOSUD`, RUT formatado `93.007.000-9` ou apelidos):
+O servidor MCP (`scripts/mcp/cmf_mcp.py`) disponibiliza 19 ferramentas com suporte a **resolução universal de identificadores** (aceita Ticker oficial como `FALABELLA`, `SQM`, `CENCOSUD`, RUT formatado `93.007.000-9` ou apelidos):
 
 ### RAG & Documentos
 * `buscar_trecho_analitico(query, rut, tipo_doc, periodo, limit, max_tokens_budget)`: Busca textual avançada via FTS5 BM25 sobre chunks com metadados de página e respeita estritamente o orçamento de tokens.
@@ -140,6 +140,7 @@ O servidor MCP (`scripts/mcp/cmf_mcp.py`) disponibiliza 18 ferramentas com supor
 * `buscar_texto(termo, rut, limit)`: Busca lexical rápida via FTS5 ou LIKE em PDFs extraídos.
 
 ### Governança & Cadastro
+* `mapear_grupo_economico(grupo, ticker)`: Mapeamento de controle societário, pirâmide acionária (% direta e via filiais), veículos de topo, conselheiros cruzados (*interlocking directorates*) e alertas do Artigo 12.
 * `buscar_constitucion(rut)`: Consulta notaria, data da escritura, registro de comércio e decreto de autorização.
 * `buscar_directores(rut, tipo)`: Retorna lista de conselheiros (Directorio) e gerentes executivos principais.
 * `buscar_accionistas(rut, periodo, serie)`: Retorna os maiores acionistas por período e distribuição por classes de ações.

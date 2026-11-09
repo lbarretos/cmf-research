@@ -27,6 +27,13 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
+sys.path.insert(0, str(Path(__file__).parents[1] / "analysis"))
+from map_holdings import (
+    build_conglomerate_profile,
+    render_ascii_tree,
+    list_conglomerates,
+)
+
 # Carrega .env do repositório
 _ENV_PATH = Path(__file__).parents[2] / ".env"
 if _ENV_PATH.exists():
@@ -1197,5 +1204,37 @@ def buscar_trecho_analitico(
     return "\n".join(lines)
 
 
+@mcp.tool()
+def mapear_grupo_economico(grupo: str = "", ticker: str = "") -> str:
+    """
+    FERRAMENTA DE GOVERNANÇA E CONTROLE SOCIETÁRIO:
+    Mapeia a estrutura societária piramidal, participações cruzadas, interlocking directorates
+    (conselheiros cruzados em múltiplos boards) e eventos do Artigo 12 para os grandes
+    conglomerados econômicos chilenos ou a partir de uma empresa cotada (ticker/RUT).
+
+    Parâmetros:
+      grupo   — Chave ou nome do conglomerado (ex: 'luksic', 'matte', 'angelini', 'pampa',
+                'paulmann', 'cap', 'claro', 'enel'). Se vazio, passe 'ticker'.
+      ticker  — Ticker ou RUT da empresa (ex: 'SQM-B', 'VAPORES', 'CCU', 'CMPC', 'COPEC', 'CENCOSUD').
+                O algoritmo detectará automaticamente o grupo controlador e suas empresas irmãs/subsidiárias.
+    """
+    target = grupo.strip() or ticker.strip()
+    if not target:
+        return list_conglomerates()
+
+    # Se target for RUT, tenta resolver para Ticker
+    if re.match(r"^\d{1,2}\.\d{3}\.\d{3}-[\dkK]$", target):
+        rows = _sql("SELECT ticker FROM companies_cl WHERE rut = ?", [target])
+        if rows and rows[0].get("ticker"):
+            target = rows[0]["ticker"]
+
+    try:
+        profile = build_conglomerate_profile(target, sql_fn=_sql)
+        return render_ascii_tree(profile)
+    except Exception as e:
+        return f"Erro ao mapear grupo econômico '{target}': {e}"
+
+
 if __name__ == "__main__":
     mcp.run()
+
