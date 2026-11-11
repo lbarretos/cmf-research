@@ -33,6 +33,7 @@ from map_holdings import (
     render_ascii_tree,
     list_conglomerates,
 )
+from hybrid_search import search_hybrid
 
 # Carrega .env do repositório
 _ENV_PATH = Path(__file__).parents[2] / ".env"
@@ -1074,88 +1075,18 @@ def buscar_trecho_analitico(
     lim = max(1, min(int(limit), 15))
     budget = int(max_tokens_budget)
 
-    filters = []
-    params = []
-    if rut:
-        target_rut = _resolve_rut(rut)
-        filters.append("c.rut_empresa = ?")
-        params.append(target_rut)
+    target_rut = _resolve_rut(rut) if rut else None
+    if tipo_doc == "memoria_anual":
+        tipo_doc = "memoria"
 
-    if tipo_doc:
-        if tipo_doc == "memoria_anual":
-            tipo_doc = "memoria"
-        filters.append("c.tipo_doc = ?")
-        params.append(tipo_doc)
-
-    if periodo:
-        filters.append("c.periodo LIKE ?")
-        params.append(f"{periodo}%")
-
-    if _chunks_fts5_available():
-        # Sanitiza query para FTS5: remove pontuações perigosas se não for sintaxe explícita
-        sanitized_query = query.replace("'", " ").replace('"', " ").replace(";", " ")
-        raw_terms = [t.strip() for t in sanitized_query.split() if t.strip()]
-
-        # Stopwords comuns em espanhol e português para evitar falsos negativos em modo estrito
-        _STOPWORDS = {
-            "de", "la", "el", "en", "y", "o", "con", "para", "por", "que", "un", "una",
-            "los", "las", "del", "al", "a", "da", "do", "em", "no", "na", "dos", "das",
-            "se", "e", "os", "as", "sobre", "su", "sus"
-        }
-        discriminant_terms = [t for t in raw_terms if t.lower() not in _STOPWORDS]
-        terms = discriminant_terms if discriminant_terms else raw_terms
-
-        # 1. Tentativa estrita (AND)
-        fts_match = " AND ".join(terms) if terms else query
-        fts_where = ["cmf_doc_chunks_fts MATCH ?"] + filters
-        fts_params = [fts_match] + params
-
-        query_sql = f"""
-            SELECT c.id, c.rut_empresa, c.ticker, c.tipo_doc, c.periodo,
-                   c.pagina_inicio, c.pagina_fim, c.secao, c.texto, c.token_count,
-                   bm25(cmf_doc_chunks_fts) as rank
-            FROM cmf_doc_chunks_fts fts
-            JOIN cmf_doc_chunks c ON c.rowid = fts.rowid
-            WHERE {' AND '.join(fts_where)}
-            ORDER BY rank ASC
-            LIMIT ?
-        """
-        rows = _sql(query_sql, fts_params + [lim])
-        fonte = "FTS5 BM25 (AND)"
-
-        # 2. Se estrito não retornou resultados e há múltiplos termos, tenta casamento flexível (OR com BM25)
-        if not rows and len(terms) > 1:
-            fts_or_match = " OR ".join(terms)
-            fts_or_where = ["cmf_doc_chunks_fts MATCH ?"] + filters
-            fts_or_params = [fts_or_match] + params
-            query_or_sql = f"""
-                SELECT c.id, c.rut_empresa, c.ticker, c.tipo_doc, c.periodo,
-                       c.pagina_inicio, c.pagina_fim, c.secao, c.texto, c.token_count,
-                       bm25(cmf_doc_chunks_fts) as rank
-                FROM cmf_doc_chunks_fts fts
-                JOIN cmf_doc_chunks c ON c.rowid = fts.rowid
-                WHERE {' AND '.join(fts_or_where)}
-                ORDER BY rank ASC
-                LIMIT ?
-            """
-            rows = _sql(query_or_sql, fts_or_params + [lim])
-            if rows:
-                fonte = "FTS5 BM25 (OR relaxado)"
-    else:
-        # Fallback LIKE
-        like_where = ["lower(c.texto) LIKE ?"] + filters
-        like_params = [f"%{query.lower()}%"] + params
-        query_sql = f"""
-            SELECT c.id, c.rut_empresa, c.ticker, c.tipo_doc, c.periodo,
-                   c.pagina_inicio, c.pagina_fim, c.secao, c.texto, c.token_count
-            FROM cmf_doc_chunks c
-            WHERE {' AND '.join(like_where)}
-            ORDER BY c.periodo DESC
-            LIMIT ?
-        """
-        like_params.append(lim)
-        rows = _sql(query_sql, like_params)
-        fonte = "LIKE"
+    rows, fonte = search_hybrid(
+        query=query,
+        target_rut=target_rut,
+        tipo_doc=tipo_doc,
+        periodo=periodo,
+        limit=lim,
+        sql_fn=_sql,
+    )
 
     if not rows:
         return f"Nenhum trecho analítico encontrado para a busca '{query}' com os filtros informados."
@@ -1233,6 +1164,139 @@ def mapear_grupo_economico(grupo: str = "", ticker: str = "") -> str:
         return render_ascii_tree(profile)
     except Exception as e:
         return f"Erro ao mapear grupo econômico '{target}': {e}"
+
+
+@mcp.tool()
+def buscar_titulos_divida(
+    ticker_ou_rut: str,
+    limit: int = 20,
+) -> str:
+    """
+    FERRAMENTA DE DÍVIDA CORPORATIVA E BONOS CMF:
+    Consulta títulos de dívida corporativa, linhas de bonos autorizadas, séries emitidas,
+    prospectos de emissão e escrituras públicas arquivadas na CMF Chile (pestanias 42 e 100).
+
+    Permite analisar a estrutura de financiamento de longo prazo, perfil de séries (ex: Séries AE, AC),
+    moeda de emissão (UF, USD, CLP), linhas registradas e links de download oficiais dos prospectos.
+
+    Parâmetros:
+      ticker_ou_rut — Ticker (ex: 'FALABELLA', 'SQM-B', 'CENCOSUD') ou RUT da empresa emissora.
+      limit         — Máximo de títulos/emissões a retornar (padrão: 20, máx: 50).
+    """
+    target_rut = _resolve_rut(ticker_ou_rut)
+    co_rows = _sql("SELECT ticker, nome_cmf FROM companies_cl WHERE rut = ?", [target_rut])
+    if not co_rows:
+        return f"Empresa '{ticker_ou_rut}' não encontrada na base de dados."
+
+    lim = max(1, min(int(limit), 50))
+    ticker = co_rows[0]["ticker"] if co_rows and co_rows[0].get("ticker") else ticker_ou_rut
+    nome = co_rows[0]["nome_cmf"] if co_rows and co_rows[0].get("nome_cmf") else ticker
+
+    rows = _sql(
+        """SELECT * FROM cmf_bonos_emisiones
+           WHERE rut_empresa = ?
+           ORDER BY fecha_emision DESC, nro_inscripcion DESC
+           LIMIT ?""",
+        [target_rut, lim],
+    )
+
+    if not rows:
+        return f"Nenhum título de dívida ou prospecto de bônus encontrado para {ticker} ({target_rut})."
+
+    lines = [
+        f"Estrutura de Dívida e Bonos Corporativos — {ticker} ({nome})",
+        f"RUT: {target_rut} | Total de títulos/registros exibidos: {len(rows)}",
+        "═" * 80,
+    ]
+
+    for idx, r in enumerate(rows, 1):
+        tipo_doc = r.get("tipo_documento") or "TITULO_DIVIDA"
+        serie = r.get("serie") or "S/S"
+        linea = r.get("nro_inscripcion") or r.get("linea_bonos") or "S/N"
+        nemotecnico = f"Nemotécnico: {r['nemotecnico']} | " if r.get("nemotecnico") else ""
+        fecha_em = r.get("fecha_emision") or "Data N/D"
+        fecha_venc = f" | Vcto: {r['fecha_vencimiento']}" if r.get("fecha_vencimiento") else ""
+        moneda = r.get("moneda") or "UF"
+        monto = f" | Montante: {moneda} {r['monto_colocado']:,.2f}" if r.get("monto_colocado") else f" | Moeda: {moneda}"
+        tasa = f" | Taxa: {r['tasa_caratula']}" if r.get("tasa_caratula") else ""
+        plazo = f" | Prazo: {r['plazo']}" if r.get("plazo") else ""
+        link = f"\nDocumento: {r['link_documento']}" if r.get("link_documento") else ""
+
+        lines.append(f"\n[{idx}] [{tipo_doc}] Série: {serie} | Linha N°: {linea} | Data: {fecha_em}{fecha_venc}")
+        lines.append(f"{nemotecnico}Tipo: {r.get('tipo_bono', 'CORPORATIVO')}{monto}{tasa}{plazo}")
+        lines.append(f"Descrição: {r['descripcion']}{link}")
+
+    return "\n".join(lines)
+
+
+@mcp.tool()
+def buscar_rating_credito(
+    ticker_ou_rut: str,
+    limit: int = 20,
+) -> str:
+    """
+    FERRAMENTA DE RATINGS DE CRÉDITO E CLASSIFICAÇÕES DE RISCO CMF:
+    Consulta o histórico de classificações de risco de crédito emitidas pelas agências reguladas
+    (Fitch Ratings, Feller Rate, ICR Chile, Humphreys) para a empresa ou suas linhas de bonos.
+
+    Exibe agência, nota de rating (ex: AAA, AA+, AA, AA-, A+, BBB+), perspectiva/tendência
+    (Estable, Positiva, Negativa, En Observación), instrumento associado, data e fundamentação analítica.
+
+    Parâmetros:
+      ticker_ou_rut — Ticker (ex: 'FALABELLA', 'SQM-B', 'CENCOSUD') ou RUT da empresa avaliada.
+      limit         — Máximo de classificações a retornar (padrão: 20, máx: 50).
+    """
+    target_rut = _resolve_rut(ticker_ou_rut)
+    co_rows = _sql("SELECT ticker, nome_cmf FROM companies_cl WHERE rut = ?", [target_rut])
+    if not co_rows:
+        return f"Empresa '{ticker_ou_rut}' não encontrada na base de dados."
+
+    lim = max(1, min(int(limit), 50))
+    ticker = co_rows[0]["ticker"] if co_rows and co_rows[0].get("ticker") else ticker_ou_rut
+    nome = co_rows[0]["nome_cmf"] if co_rows and co_rows[0].get("nome_cmf") else ticker
+
+    rows = _sql(
+        """SELECT * FROM cmf_ratings_credito
+           WHERE rut_empresa = ?
+           ORDER BY fecha_clasificacion DESC, id DESC
+           LIMIT ?""",
+        [target_rut, lim],
+    )
+
+    if not rows:
+        return f"Nenhuma classificação de risco encontrada para {ticker} ({target_rut})."
+
+    lines = [
+        f"Classificações de Risco e Ratings de Crédito — {ticker} ({nome})",
+        f"RUT: {target_rut} | Total de ratings exibidos: {len(rows)}",
+        "═" * 80,
+        f"{'Data':12s} | {'Agência':15s} | {'Rating':10s} | {'Tendência':15s} | {'Instrumento / Série'}",
+        "─" * 80,
+    ]
+
+    for r in rows:
+        fecha = r.get("fecha_clasificacion") or "N/D"
+        agencia = r.get("agencia") or "N/D"
+        cat = r.get("categoria") or "N/D"
+        tend = r.get("tendencia") or "N/D"
+        inst = r.get("serie_o_instrumento") or r.get("tipo_instrumento") or "Geral"
+        lines.append(f"{fecha:12s} | {agencia[:15]:15s} | {cat[:10]:10s} | {tend[:15]:15s} | {inst}")
+
+    # Detalhar fundamentos ou links quando disponíveis
+    com_fundamento = [r for r in rows if r.get("fundamento") or r.get("link_documento")]
+    if com_fundamento:
+        lines.append("\n" + "─" * 30 + " Detalhes Analíticos / Certificados " + "─" * 30)
+        for idx, r in enumerate(com_fundamento[:5], 1):
+            ag = r.get("agencia", "Agência")
+            cat = r.get("categoria", "")
+            data_r = r.get("fecha_clasificacion", "")
+            lines.append(f"\n[{idx}] {ag} ({cat}) — {data_r} [{r.get('serie_o_instrumento', '')}]")
+            if r.get("fundamento"):
+                lines.append(f"    Fundamento: {r['fundamento']}")
+            if r.get("link_documento"):
+                lines.append(f"    Certificado: {r['link_documento']}")
+
+    return "\n".join(lines)
 
 
 if __name__ == "__main__":

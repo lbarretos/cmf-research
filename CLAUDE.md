@@ -73,6 +73,8 @@ python scripts/ingest/ingest_directores.py
 python scripts/ingest/ingest_filiales.py
 python scripts/ingest/ingest_accionistas.py
 python scripts/analysis/detect_art12.py
+python scripts/ingest/ingest_bonos.py
+python scripts/ingest/ingest_ratings.py
 
 # Extrair texto de PDFs pendentes para uma empresa
 python scripts/ingest/extract_docs.py --rut 89.862.200-2
@@ -123,9 +125,10 @@ Para configurar manualmente, adicione ao `~/.claude.json`:
 }
 ```
 
-Ferramentas disponíveis (19 ferramentas):
+Ferramentas disponíveis (21 ferramentas):
 - **RAG & Docs:** `buscar_trecho_analitico` (BM25 FTS5 com citação de página), `buscar_documentos`, `ler_documento`, `buscar_texto`.
 - **Governança & Cadastro:** `mapear_grupo_economico` (controle societário, pirâmide acionária e conselheiros cruzados), `buscar_constitucion`, `buscar_directores`, `buscar_accionistas`, `buscar_filiais`, `buscar_actas`.
+- **Dívida & Crédito:** `buscar_titulos_divida` (emissões de bonos, séries, prazos, prospectos), `buscar_rating_credito` (classificações de risco das agências Fitch, Feller, ICR, Humphreys).
 - **Finanças & Eventos:** `buscar_financeiros`, `buscar_serie_financeira`, `buscar_transacoes` (Art. 20), `buscar_movimentacoes_acionarias`, `buscar_transacoes_art12`, `buscar_sancoes`.
 - **Inspeção:** `listar_empresas`, `list_tables`, `describe_table`, `query`.
 
@@ -183,6 +186,8 @@ CMF Portal (Chile)
   ├── 9. Actas de Juntas ──────────────→ ingest_actas.py ─────────┤
   ├── Art. 20 Insider Trading ─────────→ ingest_art20.py ─────────┤
   ├── Sanciones CMF ───────────────────→ ingest_sanciones.py ─────┤
+  ├── Bonos Corporativos & Dívida ─────→ ingest_bonos.py ─────────┤
+  ├── Ratings & Classificação de Risco → ingest_ratings.py ───────┤
   └── Art. 12 Limiar 10% / Bloco 5% ───→ detect_art12.py ─────────┘
                                                 │
                                                 ▼

@@ -210,6 +210,8 @@ run_step "directores"     "$PROJECT_DIR/scripts/ingest/ingest_directores.py"
 run_step "filiales"       "$PROJECT_DIR/scripts/ingest/ingest_filiales.py"
 run_step "accionistas"    "$PROJECT_DIR/scripts/ingest/ingest_accionistas.py"
 run_step "detect_art12"   "$PROJECT_DIR/scripts/analysis/detect_art12.py"
+run_step "bonos"          "$PROJECT_DIR/scripts/ingest/ingest_bonos.py"
+run_step "ratings"        "$PROJECT_DIR/scripts/ingest/ingest_ratings.py"
 
 # Extração de texto de documentos pendentes
 EXTRACT_ARGS=("$PROJECT_DIR/scripts/ingest/extract_docs.py" "--all" "--limit" "$EXTRACT_LIMIT")
@@ -264,13 +266,36 @@ fi
 # Rotação de logs: mantém os últimos 12
 ls -1t "$LOG_DIR"/update_*.log 2>/dev/null | tail -n +13 | xargs -I{} rm -f "{}"
 
+notificar_macos() {
+  local titulo="$1"
+  local mensagem="$2"
+  if command -v osascript >/dev/null 2>&1; then
+    osascript -e "display notification \"$mensagem\" with title \"$titulo\" sound name \"default\"" 2>/dev/null || true
+  fi
+}
+
 ELAPSED=$(( $(date +%s) - START ))
+
+# Gera sumário executivo em Markdown para acompanhamento analítico
+cat <<EOF > "$LOG_DIR/ultimo_resumo_semanal.md"
+# Resumo da Atualização Semanal CMF Research
+
+- **Início:** $(data_de "$INICIO" '+%Y-%m-%d %H:%M:%S')
+- **Duração:** $((ELAPSED / 60)) min ($ELAPSED segundos)
+- **Status:** $([ ${#FAILED[@]} -eq 0 ] && echo "✓ SUCESSO COMPLETO (15/15 etapas OK)" || echo "⚠️ FALHAS NAS ETAPAS: ${FAILED[*]}")
+- **Banco:** \`$DB\`
+- **Métricas:** \`${RESUMO:-Não disponível}\`
+- **Arquivo de Log Detalhado:** \`$LOG_FILE\`
+EOF
+
 if [ ${#FAILED[@]} -eq 0 ]; then
   echo "$INICIO $(data_de "$INICIO" '+%F %T')" >"$STAMP_FILE"
   rm -f "$TENTATIVAS_FILE"
   log "===== Atualização semanal concluída com sucesso em $((ELAPSED/60)) min ====="
+  notificar_macos "CMF Research Database" "✓ Sincronização semanal concluída em $((ELAPSED/60)) min."
   exit 0
 else
   log "===== Atualização concluída com avisos/falhas (${FAILED[*]}) em $((ELAPSED/60)) min ====="
+  notificar_macos "CMF Research Database" "⚠️ Falha na sincronização semanal: ${FAILED[*]}"
   exit 1
 fi

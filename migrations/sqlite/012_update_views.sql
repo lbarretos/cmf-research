@@ -10,7 +10,7 @@ SELECT
     receita, costo_ventas, lucro_bruto,
     ebit, da,
     (COALESCE(ebit, 0) + COALESCE(da, 0)) AS ebitda,
-    receitas_financeiras, despesas_financeiras, lair, lucro_liq
+    receitas_financeiras, despesas_financeiras, lair, lucro_liq, lucro_liq_total
 FROM (
     SELECT
         rut_empresa,
@@ -52,7 +52,12 @@ FROM (
             MAX(CASE WHEN conta = 'ganancia (pérdida), atribuible a los propietarios de la controladora' THEN valor END),
             MAX(CASE WHEN conta = 'ganancia (pérdida) atribuible a propietarios de la controladora'      THEN valor END),
             MAX(CASE WHEN conta = 'ganancia (pérdida)'                          THEN valor END)
-        ) AS lucro_liq
+        ) AS lucro_liq,
+        COALESCE(
+            MAX(CASE WHEN conta = 'ganancia (pérdida)'                          THEN valor END),
+            MAX(CASE WHEN conta = 'ganancia (pérdida) del periodo'              THEN valor END),
+            MAX(CASE WHEN conta = 'utilidad (pérdida) neta'                     THEN valor END)
+        ) AS lucro_liq_total
     FROM cmf_demonstrativos
     GROUP BY rut_empresa, ticker, periodo, tipo, moeda
 );
@@ -65,6 +70,7 @@ SELECT
     rut_empresa, ticker, periodo, tipo, moeda,
     fcf_operacional, capex, da,
     fcf_investimento, fcf_financiamento,
+    dividendos_pagos,
     -- FCF livre = operacional - capex (capex já positivo)
     CASE WHEN fcf_operacional IS NOT NULL AND capex IS NOT NULL
          THEN fcf_operacional - capex END AS fcf_livre
@@ -99,7 +105,12 @@ FROM (
             MAX(CASE WHEN conta = 'flujos de efectivo procedentes de actividades de financiación' THEN valor END),
             MAX(CASE WHEN conta = 'flujos de efectivo netos procedentes de (utilizados en) actividades de financiación' THEN valor END),
             MAX(CASE WHEN conta = 'flujos de efectivo netos procedentes de actividades de financiación' THEN valor END)
-        ) AS fcf_financiamento
+        ) AS fcf_financiamento,
+        COALESCE(
+            MAX(CASE WHEN conta = 'dividendos pagados' THEN ABS(valor) END),
+            MAX(CASE WHEN conta = 'dividendspaidclassifiedasfinancingactivities' THEN ABS(valor) END),
+            MAX(CASE WHEN conta = 'dividendspaidclassifiedasoperatingactivities' THEN ABS(valor) END)
+        ) AS dividendos_pagos
     FROM cmf_demonstrativos
     GROUP BY rut_empresa, ticker, periodo, tipo, moeda
 );

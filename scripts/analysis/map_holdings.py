@@ -29,7 +29,7 @@ _ENV_PATH = REPO_ROOT / ".env"
 def get_db_path() -> Path:
     """Retorna o caminho do SQLite via os.environ, .env ou default data/cmf_research.db."""
     p = os.environ.get("SQLITE_PATH")
-    if p and "cmf_mcp_test_" not in p:
+    if p:
         return Path(p).expanduser()
     if _ENV_PATH.exists():
         for line in _ENV_PATH.read_text(encoding="utf-8").splitlines():
