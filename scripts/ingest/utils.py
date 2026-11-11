@@ -26,7 +26,7 @@ _ALLOWED_TABLES = {
     "cmf_sanciones", "cmf_art20", "company_aliases", "cmf_financials",
     "cmf_demonstrativos", "cmf_constitucion_legal", "cmf_accionistas",
     "cmf_directores_ejecutivos", "cmf_doc_chunks", "cmf_filiales_eeff",
-    "cmf_art12_eventos",
+    "cmf_art12_eventos", "cmf_bonos_emisiones", "cmf_ratings_credito",
 }
 _VALID_IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]*$")
 _RUT_PATTERN = re.compile(r"^\d{1,2}\.\d{3}\.\d{3}-[\dkK]$")

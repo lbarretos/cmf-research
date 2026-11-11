@@ -119,7 +119,8 @@ class TestActasIncrementalAndSkip:
 
         with patch("ingest_actas.load_watchlist", return_value={"93.007.000-9": {"ticker": "SQM-B"}}), \
              patch("ingest_actas.get_entity_params", return_value={"row": "123"}), \
-             patch("ingest_actas.fetch_actas_tipo", side_effect=mock_fetch):
+             patch("ingest_actas.fetch_actas_tipo", side_effect=mock_fetch), \
+             patch("ingest_actas.get_db"):
 
             ingest_actas.ingest_actas(rut_filter="93.007.000-9", dias=120)
 

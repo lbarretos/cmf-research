@@ -26,6 +26,8 @@ Projeto irmão de [cvm-research](https://github.com/lbarretos/cvm-research) (Bra
 | **Insider Trading (Art. 20)** | Módulo Art. 20 | `cmf_art20` | Transações de diretores, gerentes e controladores (compra, venda, volume, preço). |
 | **Sanções CMF** | Sanciones | `cmf_sanciones` | Histórico de multas regulatórias aplicadas pela CMF em CLP e UF. |
 | **Eventos Artigo 12** | Ley 18.045 | `cmf_art12_eventos` | Detecção algorítmica de cruzamentos de limiar de 10% e transações em blocos de 5% de ações. |
+| **Títulos de Dívida & Bonos** | `pestania=42` / `pestania=100` | `cmf_bonos_emisiones` | Emissões corporativas, prospectos, séries (AE, AC, R), linhas de bonos e escrituras. |
+| **Ratings de Crédito** | `pestania=100` | `cmf_ratings_credito` | Classificações de risco oficiais de agências (Fitch, Feller Rate, ICR, Humphreys). |
 
 ---
 
@@ -129,9 +131,9 @@ bash scripts/run_heavy_extraction.sh --stop
 
 ---
 
-## 3. Ferramentas MCP (19 Ferramentas Universais)
+## 3. Ferramentas MCP (21 Ferramentas Universais)
 
-O servidor MCP (`scripts/mcp/cmf_mcp.py`) disponibiliza 19 ferramentas com suporte a **resolução universal de identificadores** (aceita Ticker oficial como `FALABELLA`, `SQM`, `CENCOSUD`, RUT formatado `93.007.000-9` ou apelidos):
+O servidor MCP (`scripts/mcp/cmf_mcp.py`) disponibiliza 21 ferramentas com suporte a **resolução universal de identificadores** (aceita Ticker oficial como `FALABELLA`, `SQM`, `CENCOSUD`, RUT formatado `93.007.000-9` ou apelidos):
 
 ### RAG & Documentos
 * `buscar_trecho_analitico(query, rut, tipo_doc, periodo, limit, max_tokens_budget)`: Busca textual avançada via FTS5 BM25 sobre chunks com metadados de página e respeita estritamente o orçamento de tokens.
@@ -146,6 +148,10 @@ O servidor MCP (`scripts/mcp/cmf_mcp.py`) disponibiliza 19 ferramentas com supor
 * `buscar_accionistas(rut, periodo, serie)`: Retorna os maiores acionistas por período e distribuição por classes de ações.
 * `buscar_filiais(rut, periodo)`: Lista subsidiárias registradas com balanços arquivados na CMF.
 * `buscar_actas(rut, tipo_junta, limit)`: Localiza atas de assembleias ordinárias ou extraordinárias.
+
+### Dívida Corporativa & Crédito
+* `buscar_titulos_divida(ticker_ou_rut, limit)`: Títulos de dívida corporativa, linhas autorizadas, séries (AE, AC, R), prazos, moedas e prospectos oficiais arquivados na CMF.
+* `buscar_rating_credito(ticker_ou_rut, limit)`: Classificações de risco oficiais das agências reguladas (Fitch, Feller Rate, ICR, Humphreys), notas (AAA a BBB), perspectivas e fundamentos analíticos.
 
 ### Finanças & Transações
 * `buscar_financeiros(rut, periodo)`: Dados sintéticos consolidados (Receita, EBITDA, Lucro Líquido, Caixa, Dívida Líquida, Capex).
@@ -256,8 +262,10 @@ O script `scripts/update_weekly.sh` roda de forma incremental e ordenada:
 9. `ingest_filiales.py` (novas filiais)
 10. `ingest_accionistas.py` (fechamentos acionários)
 11. `detect_art12.py` (detecção de compras/vendas de blocos)
-12. `extract_docs.py` (extração de texto de novos documentos)
-13. `PRAGMA wal_checkpoint(TRUNCATE)` (limpeza e compactação do WAL do SQLite)
+12. `ingest_bonos.py` (emissões corporativas, séries e prospectos de bônus)
+13. `ingest_ratings.py` (certificados de classificação de risco e notas de crédito)
+14. `extract_docs.py` (extração de texto de novos documentos)
+15. `PRAGMA wal_checkpoint(TRUNCATE)` (limpeza e compactação do WAL do SQLite)
 
 ---
 

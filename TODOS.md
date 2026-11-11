@@ -100,7 +100,59 @@
   - Nova ferramenta MCP no `scripts/mcp/cmf_mcp.py`: `mapear_grupo_economico(grupo, ticker)`.
   - Cobertura completa de testes automatizados em `tests/test_priority4_holdings.py` e `tests/test_mcp_tools.py`.
 
+---
 
+## Sprint 5: Blindagem de Qualidade, Isolamento de Testes & Notificações
+- [x] **Isolamento Hermético de Banco em Testes (`tests/conftest.py` e `tests/seed_test_db.py`):**
+  - Criado bootstrap automático no hook `pytest_configure` que inicializa um SQLite temporário com as 21 migrations e seeds de referência.
+  - Testes rodam 100% isolados sem tocar no banco de produção (`/Volumes/BARRETO_DBS/cmf_research.db`), sem risco de poluição de dados e sem depender de volumes externos montados.
+  - 177 de 177 testes passando em ~10s (`177 passed in 10.83s`).
+- [x] **Notificações Nativas macOS no Orquestrador (`scripts/update_weekly.sh`):**
+  - Notificação nativa via `osascript` ao término de execuções com sucesso ou com alerta de falhas.
+  - Geração automática de sumário executivo em `logs/ultimo_resumo_semanal.md` com status de cada etapa e métricas da base.
+- [x] **Pipeline CI/CD Automatizado:**
+  - Configurado `.github/workflows/ci.yml` para execução automatizada da suíte completa de testes no GitHub Actions.
 
+---
+
+## Próximos Sprints Planejados
+
+---
+
+## Sprint 7: RAG 3.0 Vetorial Híbrido (BM25 + Dense Embeddings + RRF)
+- [x] **Módulo de Busca Híbrida (`scripts/analysis/hybrid_search.py`):**
+  - Implementado cálculo de similaridade densa vetorial em `numpy` e expansão de conceitos semânticos em espanhol financeiro (descarbonización, litio, litigios, pasivos, capex, dividendos, gobernanza).
+  - Implementado algoritmo de Fusão Recíproca de Ranks (RRF) com fórmula padronizada de Cormack et al. ($k=60$) combinando correntes léxica e semântica.
+- [x] **Integração com MCP Server (`scripts/mcp/cmf_mcp.py`):**
+  - Atualizada a ferramenta `buscar_trecho_analitico` para orquestrar busca híbrida transparente unindo FTS5 BM25 e similaridade vetorial densa.
+  - Indicador do método de recuperação no cabeçalho dos resultados (`Híbrido RRF (BM25 + Vetorial)`).
+- [x] **Suíte de Testes Automatizados (`tests/test_hybrid_rag.py`):**
+  - 7 novos testes unitários e de integração cobrindo matemática do RRF, similaridade densa, recuperação fim a fim e respeito ao orçamento de tokens.
+  - Suíte completa do projeto ampliada para 184 testes verdes (`184 passed in 10.70s`).
+
+---
+
+## Sprint 6: Módulo de Dívida Corporativa, Bonos & Ratings CMF
+- [x] **Migration 022 (`migrations/sqlite/022_bonos_ratings.sql`):**
+  - Criação das tabelas relacionais `cmf_bonos_emisiones` e `cmf_ratings_credito` com índices otimizados por RUT, ticker, agência, série e data.
+- [x] **Ingestão de Bonos (`scripts/ingest/ingest_bonos.py`):**
+  - Scraper de `pestania=42` (Prospectos de Bonos Corporativos) e `pestania=100` (Registro de Inscrição de Títulos de Dívida) com extração de séries, linhas, prazos, moedas e montantes.
+- [x] **Ingestão de Ratings CMF (`scripts/ingest/ingest_ratings.py`):**
+  - Scraper e parser de certificados oficiais de classificação de risco em `pestania=100`, extraindo agência (Fitch, Feller Rate, ICR, Humphreys), categoria (AAA a BBB), perspectivas (Estable, Positiva, Negativa) e fundamentos.
+- [x] **Novas Ferramentas MCP (21 ferramentas no total):**
+  - `buscar_titulos_divida(ticker_ou_rut, limit)`: Consulta de títulos, linhas de bonos autorizadas, séries e prospectos oficiais.
+  - `buscar_rating_credito(ticker_ou_rut, limit)`: Histórico de classificações de risco e fundamentos analíticos.
+- [x] **Integração no Orquestrador Semanal (`scripts/update_weekly.sh`):**
+  - Inclusão das etapas de bonos e ratings na esteira semanal automatizada (15/15 etapas OK).
+- [x] **Suíte de Testes Automatizados (`tests/test_bonos_ratings.py`):**
+  - 15 novos testes unitários e de integração; base ampliada para **199 testes verdes** (`199 passed in 11.00s`).
+
+---
+
+## Status da Base e Próximas Frentes
+- Todas as 22 migrations aplicadas e validadas (incluindo Módulo de Bonos & Ratings).
+- 21 ferramentas MCP universais operacionais e documentadas.
+- 100% de testes automatizados passando hermeticamente (199 testes).
+- Orquestrador semanal e agendamento macOS launchd ativos.
 
 
