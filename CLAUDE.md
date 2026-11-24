@@ -403,6 +403,12 @@ NEON_DATABASE_URL=postgresql://user:pass@ep-xxx.neon.tech/neondb?sslmode=require
 
 Configurar em: `.env` (local) e `Settings → Secrets` no GitHub Actions.
 
+## Notificações via Telegram
+
+Ao finalizar `update_weekly.sh` (sucesso ou falha), o script chama `scripts/notify_telegram.py`.
+Configuração via `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID` no `.env` ou em `~/.telegram_notifier.env`.
+Teste: `python scripts/notify_telegram.py --test`
+
 ## Monitorar uso do banco
 ```bash
 # Tamanho do arquivo (mais simples)

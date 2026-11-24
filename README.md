@@ -266,6 +266,23 @@ O script `scripts/update_weekly.sh` roda de forma incremental e ordenada:
 13. `ingest_ratings.py` (certificados de classificação de risco e notas de crédito)
 14. `extract_docs.py` (extração de texto de novos documentos)
 15. `PRAGMA wal_checkpoint(TRUNCATE)` (limpeza e compactação do WAL do SQLite)
+16. `notify_telegram.py` (envio de aviso de sucesso ou falha via bot do Telegram)
+
+### Notificações via Telegram (opcional)
+
+Ao término de cada execução (sucesso ou falha), uma notificação é enviada para o Telegram.
+
+1. Obtenha o **Token** com [@BotFather](https://t.me/BotFather) e seu **Chat ID** (ex: via [@userinfobot](https://t.me/userinfobot)).
+2. Configure as credenciais no `.env` do projeto ou globalmente em `~/.telegram_notifier.env`:
+   ```bash
+   TELEGRAM_BOT_TOKEN="123456789:ABCdefGHI..."
+   TELEGRAM_CHAT_ID="12345678"
+   ```
+3. Teste a conexão:
+   ```bash
+   .venv/bin/python scripts/notify_telegram.py --test
+   ```
+*(Caso não configurado, a notificação é silenciada automaticamente).*
 
 ---
 
