@@ -275,14 +275,15 @@ notificar_macos() {
 }
 
 ELAPSED=$(( $(date +%s) - START ))
+DURACAO="$((ELAPSED / 60)) min"
 
 # Gera sumário executivo em Markdown para acompanhamento analítico
 cat <<EOF > "$LOG_DIR/ultimo_resumo_semanal.md"
 # Resumo da Atualização Semanal CMF Research
 
 - **Início:** $(data_de "$INICIO" '+%Y-%m-%d %H:%M:%S')
-- **Duração:** $((ELAPSED / 60)) min ($ELAPSED segundos)
-- **Status:** $([ ${#FAILED[@]} -eq 0 ] && echo "✓ SUCESSO COMPLETO (15/15 etapas OK)" || echo "⚠️ FALHAS NAS ETAPAS: ${FAILED[*]}")
+- **Duração:** $DURACAO ($ELAPSED segundos)
+- **Status:** $([ ${#FAILED[@]} -eq 0 ] && echo "✓ SUCESSO COMPLETO" || echo "⚠️ FALHAS NAS ETAPAS: ${FAILED[*]}")
 - **Banco:** \`$DB\`
 - **Métricas:** \`${RESUMO:-Não disponível}\`
 - **Arquivo de Log Detalhado:** \`$LOG_FILE\`
@@ -291,11 +292,13 @@ EOF
 if [ ${#FAILED[@]} -eq 0 ]; then
   echo "$INICIO $(data_de "$INICIO" '+%F %T')" >"$STAMP_FILE"
   rm -f "$TENTATIVAS_FILE"
-  log "===== Atualização semanal concluída com sucesso em $((ELAPSED/60)) min ====="
-  notificar_macos "CMF Research Database" "✓ Sincronização semanal concluída em $((ELAPSED/60)) min."
+  log "===== Atualização semanal concluída com sucesso em $DURACAO ====="
+  notificar_macos "CMF Research Database" "✓ Sincronização semanal concluída em $DURACAO."
+  "$PYTHON" "$PROJECT_DIR/scripts/notify_telegram.py" --projeto "CMF" --status "sucesso" --duracao "$DURACAO" --detalhes "${RESUMO:-}" 2>/dev/null || true
   exit 0
 else
-  log "===== Atualização concluída com avisos/falhas (${FAILED[*]}) em $((ELAPSED/60)) min ====="
+  log "===== Atualização concluída com avisos/falhas (${FAILED[*]}) em $DURACAO ====="
   notificar_macos "CMF Research Database" "⚠️ Falha na sincronização semanal: ${FAILED[*]}"
+  "$PYTHON" "$PROJECT_DIR/scripts/notify_telegram.py" --projeto "CMF" --status "falha" --duracao "$DURACAO" --erros "${FAILED[*]}" --detalhes "Ver log recente" --log-file "$LOG_FILE" 2>/dev/null || true
   exit 1
 fi
