@@ -18,6 +18,11 @@ class TestNotifyTelegram(unittest.TestCase):
         self.assertIn("❌ <b>Erros/Avisos:</b> <code>sanciones (exit 1)</code>", msg)
         self.assertIn("📄 <b>Log:</b> <code>/tmp/log.log</code>", msg)
 
+    def test_format_message_vpn_reminder(self):
+        msg = format_message(projeto="CMF", status="lembrete", detalhes="A atualização começa às 17h.")
+        self.assertIn("🔔 <b>[CMF] Liga a VPN</b>", msg)
+        self.assertIn("A atualização começa às 17h.", msg)
+
     def test_format_message_html_escape(self):
         msg = format_message(projeto="CMF <Chile>", status="alerta", erros="<script>alert(1)</script>")
         self.assertIn("CMF &lt;Chile&gt;", msg)

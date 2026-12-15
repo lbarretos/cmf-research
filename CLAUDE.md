@@ -38,7 +38,8 @@ python scripts/ingest/ingest_financials.py     # Dados financeiros IFRS
 ```
 
 Após o setup, a sincronização roda automaticamente via **launchd** (macOS) com orquestrador unificado:
-- Job: `com.cmf-research.weekly-update` (toda segunda-feira às 09:00 e a cada 4 h com `--se-vencido`)
+- Job: `com.cmf-research.weekly-update` (sexta-feira às 17:00 e a cada 4 h com `--se-vencido`)
+- Lembrete: `com.cmf-research.vpn-reminder` (sexta-feira às 14:00, Telegram para ligar a VPN do Chile)
 - Roda ordenadamente as 9 seções regulatórias, detecção do Art. 12, extração e checkpoint WAL
 
 ## Comandos comuns
@@ -199,7 +200,8 @@ CMF Portal (Chile)
                  (~/.claude.json)     (claude_desktop_config)   (mcp_config.json)
 
 Automação local unificada (macOS launchd):
-  Segunda-feira 09:00 (e a cada 4 h com --se-vencido) → bash scripts/update_weekly.sh
+  Sexta-feira 14:00 → Telegram pedindo a VPN do Chile
+  Sexta-feira 17:00 (e a cada 4 h com --se-vencido) → bash scripts/update_weekly.sh
   Status do agendamento: bash scripts/install_weekly_launchd.sh --status
 ```
 
