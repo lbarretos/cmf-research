@@ -7,17 +7,17 @@
 #
 # Flags:
 #   --se-vencido   só roda se ainda não houve execução bem-sucedida desde a última
-#                  segunda-feira 09h; senão sai em segundos.
-#                  É o modo do launchd, que dispara no login, toda segunda 9h e a
-#                  cada 4 h — assim uma segunda perdida (Mac dormindo/desligado) é
-#                  recuperada no mesmo dia, sem rodar a carga mais de uma vez.
+#                  sexta-feira 17h; senão sai em segundos.
+#                  É o modo do launchd, que dispara no login, toda sexta 17h e a
+#                  cada 4 h — assim uma sexta perdida (Mac dormindo/desligado) é
+#                  recuperada depois, sem rodar a carga mais de uma vez.
 #   --verificar    só diz se a execução está vencida (exit 0) ou em dia (exit 1).
 #
 # Variáveis opcionais:
 #   EXTRACT_LIMIT=50     máximo de PDFs por empresa a extrair por execução (default 50)
 #   RETRY_FAILED=0       re-tenta PDFs marcados como falha (default 0)
-#   CMF_DIA_SEMANA=1     dia da publicação semanal (0/7=domingo, 1=segunda …)
-#   CMF_HORA=9           hora a partir da qual a publicação da semana está disponível
+#   CMF_DIA_SEMANA=5     dia da janela semanal (0/7=domingo, 1=segunda … 5=sexta)
+#   CMF_HORA=17          hora a partir da qual a atualização da semana pode rodar
 #   MAX_TENTATIVAS=3     no modo --se-vencido, tentativas com falha por semana
 #   ESPERA_REDE_SEG=300  quanto esperar a rede/DNS subir antes de desistir
 #   UPDATE_LOG_DIR       pasta de logs e marcadores (default: logs/)
@@ -60,8 +60,8 @@ TENTATIVAS_FILE="$LOG_DIR/.tentativas"
 LOG_FILE="$LOG_DIR/update_$(date +%Y%m%d_%H%M%S).log"
 EXTRACT_LIMIT="${EXTRACT_LIMIT:-50}"
 RETRY_FAILED="${RETRY_FAILED:-0}"
-CMF_DIA_SEMANA="${CMF_DIA_SEMANA:-1}"
-CMF_HORA="${CMF_HORA:-9}"
+CMF_DIA_SEMANA="${CMF_DIA_SEMANA:-5}"
+CMF_HORA="${CMF_HORA:-17}"
 MAX_TENTATIVAS="${MAX_TENTATIVAS:-3}"
 ESPERA_REDE_SEG="${ESPERA_REDE_SEG:-300}"
 URL_REDE="${URL_REDE:-https://www.cmfchile.cl/}"

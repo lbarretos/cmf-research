@@ -1,8 +1,9 @@
 #!/bin/bash
 # Instala (ou remove) o agendamento semanal da base CMF Research no launchd do macOS.
-# O job chama scripts/update_weekly.sh --se-vencido em três gatilhos: toda segunda-feira
-# às 09:00, no login (RunAtLoad) e a cada 4 h (StartInterval).
+# O job chama scripts/update_weekly.sh --se-vencido em três gatilhos: toda sexta-feira
+# às 17:00, no login (RunAtLoad) e a cada 4 h (StartInterval).
 # O --se-vencido faz os disparos extras saírem em segundos quando a semana já foi sincronizada.
+# Um segundo job avisa no Telegram toda sexta às 14:00 para ligar a VPN do Chile.
 #
 # Uso:
 #   bash scripts/install_weekly_launchd.sh              # instala/atualiza
@@ -15,10 +16,14 @@ set -eu
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LABEL="com.cmf-research.weekly-update"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+REMINDER_LABEL="com.cmf-research.vpn-reminder"
+REMINDER_PLIST="$HOME/Library/LaunchAgents/$REMINDER_LABEL.plist"
 DOMAIN="gui/$(id -u)"
-WEEKDAY="${WEEKDAY:-1}"   # 0=domingo, 1=segunda ... 6=sábado
-HOUR="${HOUR:-9}"
+WEEKDAY="${WEEKDAY:-5}"   # 0=domingo, 1=segunda ... 5=sexta, 6=sábado
+HOUR="${HOUR:-17}"
 MINUTE="${MINUTE:-0}"
+REMINDER_HOUR="${REMINDER_HOUR:-14}"
+REMINDER_MINUTE="${REMINDER_MINUTE:-0}"
 INTERVALO_SEG="${INTERVALO_SEG:-14400}"   # re-checagem a cada 4 h
 STAMP_FILE="$PROJECT_DIR/logs/.ultimo_sucesso"
 
@@ -44,14 +49,16 @@ remover_legados() {
 case "${1:-}" in
   --uninstall)
     launchctl bootout "$DOMAIN" "$PLIST" 2>/dev/null || launchctl unload "$PLIST" 2>/dev/null || true
-    rm -f "$PLIST"
+    launchctl bootout "$DOMAIN" "$REMINDER_PLIST" 2>/dev/null || launchctl unload "$REMINDER_PLIST" 2>/dev/null || true
+    rm -f "$PLIST" "$REMINDER_PLIST"
     remover_legados
-    echo "Agendamento removido ($LABEL)."
+    echo "Agendamento removido ($LABEL, $REMINDER_LABEL)."
     exit 0
     ;;
   --status)
     echo "=== Status Launchd CMF Research ==="
-    launchctl print "$DOMAIN/$LABEL" 2>/dev/null | grep -E "state =|program =|last exit code|run interval|runs =" || echo "Job não carregado via domain target; verificando launchctl list..."
+    launchctl print "$DOMAIN/$LABEL" 2>/dev/null | grep -E "state =|program =|last exit code|run interval|runs =" || echo "Job de atualização não carregado via domain target."
+    launchctl print "$DOMAIN/$REMINDER_LABEL" 2>/dev/null | grep -E "state =|program =|last exit code|runs =" || echo "Job de lembrete da VPN não carregado via domain target."
     launchctl list | grep "cmf-research" || true
     echo ""
     if [ -s "$STAMP_FILE" ]; then
@@ -122,14 +129,62 @@ cat > "$PLIST" <<PLIST
 </plist>
 PLIST
 
-# Recarrega o plist no launchd
-launchctl bootout "$DOMAIN" "$PLIST" 2>/dev/null || launchctl unload "$PLIST" 2>/dev/null || true
-if launchctl bootstrap "$DOMAIN" "$PLIST" 2>/dev/null; then
-  echo "Agendamento semanal instalado com sucesso ($LABEL)."
-else
-  launchctl load "$PLIST"
-  echo "Agendamento semanal carregado com sucesso via launchctl load ($LABEL)."
-fi
+cat > "$REMINDER_PLIST" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>$REMINDER_LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$PROJECT_DIR/.venv/bin/python3</string>
+    <string>$PROJECT_DIR/scripts/notify_telegram.py</string>
+    <string>--projeto</string>
+    <string>CMF</string>
+    <string>--status</string>
+    <string>lembrete</string>
+    <string>--detalhes</string>
+    <string>A atualização da base começa hoje às ${HOUR}:00. Liga a VPN do Chile antes disso.</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>$PROJECT_DIR</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key>
+    <string>$HOME</string>
+  </dict>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Weekday</key>
+    <integer>$WEEKDAY</integer>
+    <key>Hour</key>
+    <integer>$REMINDER_HOUR</integer>
+    <key>Minute</key>
+    <integer>$REMINDER_MINUTE</integer>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>$PROJECT_DIR/logs/vpn_reminder.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>$PROJECT_DIR/logs/vpn_reminder.err.log</string>
+</dict>
+</plist>
+PLIST
+
+carregar_job() {
+  local label="$1"
+  local plist="$2"
+  launchctl bootout "$DOMAIN" "$plist" 2>/dev/null || launchctl unload "$plist" 2>/dev/null || true
+  if launchctl bootstrap "$DOMAIN" "$plist" 2>/dev/null; then
+    echo "Agendamento instalado ($label)."
+  else
+    launchctl load "$plist"
+    echo "Agendamento carregado via launchctl load ($label)."
+  fi
+}
+
+carregar_job "$LABEL" "$PLIST"
+carregar_job "$REMINDER_LABEL" "$REMINDER_PLIST"
 
 if [ "${1:-}" = "--run-now" ]; then
   echo "Disparando execução imediata..."

@@ -90,6 +90,8 @@ def format_message(
         header = f"✅ <b>[{html.escape(projeto)}] Atualização Concluída</b>"
     elif status_lower in ("falha", "erro", "error", "failed"):
         header = f"🚨 <b>[{html.escape(projeto)}] Falha na Atualização</b>"
+    elif status_lower in ("lembrete", "reminder"):
+        header = f"🔔 <b>[{html.escape(projeto)}] Liga a VPN</b>"
     elif status_lower in ("aviso", "alerta", "warning"):
         header = f"⚠️ <b>[{html.escape(projeto)}] Atualização com Alertas</b>"
     else:
